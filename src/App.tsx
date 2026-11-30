@@ -2591,6 +2591,13 @@ const APP_CHANGELOG = [
     details: [
       '新增工程團隊自訂分類清單功能 (Custom Engineering Team Lists)：支援建立、重新命名、調整順序與刪除自訂工程團隊分類清單，並可一鍵勾選將團隊歸類至對應清單；團隊月曆頁支援依自訂清單分組瀏覽與快速篩選，且編輯/新增團隊時可直接指定所屬清單。'
     ]
+  },
+  {
+    version: '3.2.76',
+    date: '2026-11-30',
+    details: [
+      '精簡主頁籤導覽列名稱 (Refine Main Tab Labels)：將頂部主分頁名稱依序更新為「行事日曆」、「工程團隊」、「報價總覽」、「收款進度」、「D單進度」、「其他工具」及「營銷數據」，提升導覽列簡潔度與易讀性。'
+    ]
   }
 ];
 
@@ -13145,7 +13152,7 @@ ${stagesText}${voText}
                   }`}
                 >
                   <Calendar className="w-4.5 h-4.5 text-amber-500" />
-                  <span>{isPad ? '日曆' : '行事曆 & 工程日曆'}</span>
+                  <span>{isPad ? '日曆' : '行事日曆'}</span>
                 </button>
               )}
               {hasPermission(currentUser, 'page_engineering_teams') && (
@@ -13159,7 +13166,7 @@ ${stagesText}${voText}
                   }`}
                 >
                   <Users className="w-4.5 h-4.5 text-amber-500" />
-                  <span>{isPad ? '團隊' : '工程團隊 & 派工月曆'}</span>
+                  <span>{isPad ? '團隊' : '工程團隊'}</span>
                 </button>
               )}
               {hasPermission(currentUser, 'page_contracts') && (
@@ -13173,7 +13180,7 @@ ${stagesText}${voText}
                   }`}
                 >
                   <FileText className="w-4.5 h-4.5" />
-                  <span>{isPad ? '合約' : '工程合約報價總覽'}</span>
+                  <span>{isPad ? '合約' : '報價總覽'}</span>
                 </button>
               )}
               {hasPermission(currentUser, 'page_payments') && (
@@ -13187,7 +13194,7 @@ ${stagesText}${voText}
                   }`}
                 >
                   <Coins className="w-4.5 h-4.5 text-amber-500" />
-                  <span>{isPad ? 'A單' : 'A單收款進度'}</span>
+                  <span>{isPad ? 'A單' : '收款進度'}</span>
                 </button>
               )}
               {hasPermission(currentUser, 'page_d_orders') && (
@@ -13201,7 +13208,7 @@ ${stagesText}${voText}
                   }`}
                 >
                   <ClipboardCheck className="w-4.5 h-4.5 text-amber-500" />
-                  <span>{isPad ? 'D單' : 'D單進度表'}</span>
+                  <span>{isPad ? 'D單' : 'D單進度'}</span>
                 </button>
               )}
               {hasPermission(currentUser, 'page_tools') && (
@@ -13215,7 +13222,7 @@ ${stagesText}${voText}
                   }`}
                 >
                   <Calculator className="w-4.5 h-4.5 text-amber-500" />
-                  <span>{isPad ? '工具' : '其他工程報價工具'}</span>
+                  <span>{isPad ? '工具' : '其他工具'}</span>
                 </button>
               )}
               {hasPermission(currentUser, 'page_dashboard') && (
@@ -13229,7 +13236,7 @@ ${stagesText}${voText}
                   }`}
                 >
                   <BarChart3 className="w-4.5 h-4.5 text-amber-500" />
-                  <span>{isPad ? '分析' : '數據分析 & 營運 Dashboard'}</span>
+                  <span>{isPad ? '分析' : '營銷數據'}</span>
                 </button>
               )}
             </div>

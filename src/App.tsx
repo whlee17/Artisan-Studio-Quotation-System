@@ -2633,6 +2633,13 @@ const APP_CHANGELOG = [
     details: [
       '移除工程日曆匯出介面之人頭圖示表情符號 (Remove Worker Head Emoji in Engineering Calendar Export)：移除匯出月曆格團隊標籤及團隊篩選選單中之人物頭像 Emoji（👷），使匯出月曆與單一單位日曆版面更簡潔專業。'
     ]
+  },
+  {
+    version: '3.2.82',
+    date: '2026-11-30',
+    details: [
+      '工地明細派工下拉選單支援按分類群組選擇 (Categorized Engineering Team Select Dropdown)：於工程日曆工地明細彈窗之工序指派團隊下拉選單中，改以自訂分類清單（若未設定自訂清單則自動依專業工種）分組顯示團隊選項，並支援跨複數清單團隊於所屬分類中同步選取。'
+    ]
   }
 ];
 

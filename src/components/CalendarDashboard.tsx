@@ -2005,6 +2005,89 @@ export default function CalendarDashboard({
     return map;
   }, [engineeringTeams]);
 
+  const sortedTeamLists = useMemo(() => {
+    return [...(settings?.engineeringTeamLists || [])].sort(
+      (a, b) => (a.order ?? 999) - (b.order ?? 999)
+    );
+  }, [settings?.engineeringTeamLists]);
+
+  const validTeamListIdSet = useMemo(() => {
+    return new Set(sortedTeamLists.map(l => l.id));
+  }, [sortedTeamLists]);
+
+  const getTeamValidListIds = useCallback((team: EngineeringTeam): string[] => {
+    const ids = new Set<string>();
+    if (Array.isArray(team.listIds)) {
+      team.listIds.forEach(id => {
+        if (typeof id === 'string' && validTeamListIdSet.has(id)) ids.add(id);
+      });
+    }
+    if (typeof team.listId === 'string' && validTeamListIdSet.has(team.listId)) {
+      ids.add(team.listId);
+    }
+    return Array.from(ids);
+  }, [validTeamListIdSet]);
+
+  const renderGroupedTeamSelectOptions = useCallback(
+    (selectedTeamId?: string) => {
+      const eligibleTeams = engineeringTeams.filter(
+        t => t.isActive || (selectedTeamId ? t.id === selectedTeamId : false)
+      );
+
+      if (sortedTeamLists.length > 0) {
+        const groups: React.ReactNode[] = [];
+        sortedTeamLists.forEach(list => {
+          const listTeams = eligibleTeams.filter(t => getTeamValidListIds(t).includes(list.id));
+          if (listTeams.length > 0) {
+            groups.push(
+              <optgroup key={`list-${list.id}`} label={`${list.name} (${listTeams.length})`}>
+                {listTeams.map(t => (
+                  <option key={`${list.id}-${t.id}`} value={t.id}>
+                    {t.name} ({t.trade})
+                  </option>
+                ))}
+              </optgroup>
+            );
+          }
+        });
+
+        const unlistedTeams = eligibleTeams.filter(t => getTeamValidListIds(t).length === 0);
+        if (unlistedTeams.length > 0) {
+          groups.push(
+            <optgroup key="list-unlisted" label={`未歸類團隊 (${unlistedTeams.length})`}>
+              {unlistedTeams.map(t => (
+                <option key={`unlisted-${t.id}`} value={t.id}>
+                  {t.name} ({t.trade})
+                </option>
+              ))}
+            </optgroup>
+          );
+        }
+
+        return groups;
+      }
+
+      // Fallback: group by trade category when no custom lists are configured
+      const tradeMap = new Map<string, EngineeringTeam[]>();
+      eligibleTeams.forEach(t => {
+        const key = (t.trade || '其他工種').trim();
+        if (!tradeMap.has(key)) tradeMap.set(key, []);
+        tradeMap.get(key)!.push(t);
+      });
+
+      return Array.from(tradeMap.entries()).map(([trade, list]) => (
+        <optgroup key={`trade-${trade}`} label={`${trade} (${list.length})`}>
+          {list.map(t => (
+            <option key={`${trade}-${t.id}`} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+        </optgroup>
+      ));
+    },
+    [engineeringTeams, sortedTeamLists, getTeamValidListIds]
+  );
+
   const handleAssignStepTeam = async (quote: Quotation, stepIndex: number, teamId: string | null) => {
     if (!effectiveCanManageEngTeams) {
       setPermissionError('您沒有指派或修改工程團隊的權限');
@@ -5676,13 +5759,7 @@ export default function CalendarDashboard({
                               }`}
                             >
                               <option value="">-- 未指派團隊 --</option>
-                              {engineeringTeams
-                                .filter(t => t.isActive || t.id === step.teamId)
-                                .map(t => (
-                                  <option key={t.id} value={t.id}>
-                                    👷 {t.name} ({t.trade})
-                                  </option>
-                                ))}
+                              {renderGroupedTeamSelectOptions(step.teamId)}
                             </select>
                           ) : resolvedTeamName ? (
                             <span

@@ -627,42 +627,6 @@ export default function CalendarDashboard({
   }, [permissionError]);
 
   const lastTapRef = useRef<number>(0);
-  const touchStartXRef = useRef<number>(0);
-  const touchStartYRef = useRef<number>(0);
-
-  const handleTouchStart = (e: React.TouchEvent) => {
-    if (e.touches && e.touches.length > 0) {
-      touchStartXRef.current = e.touches[0].clientX;
-      touchStartYRef.current = e.touches[0].clientY;
-    }
-  };
-
-  const handleTouchEnd = (e: React.TouchEvent) => {
-    if (!e.changedTouches || e.changedTouches.length === 0) return;
-    const touchEndX = e.changedTouches[0].clientX;
-    const touchEndY = e.changedTouches[0].clientY;
-    const deltaX = touchEndX - touchStartXRef.current;
-    const deltaY = touchEndY - touchStartYRef.current;
-
-    // Horizontal swipe threshold: 40px, horizontal motion dominates
-    if (Math.abs(deltaX) > 40 && Math.abs(deltaX) > Math.abs(deltaY) * 1.2) {
-      if (deltaX < 0) {
-        // Swipe left -> next subTab: general -> shifts -> engineering -> general
-        setSubTab(prev => {
-          if (prev === 'general') return 'shifts';
-          if (prev === 'shifts') return 'engineering';
-          return 'general';
-        });
-      } else {
-        // Swipe right -> prev subTab: engineering -> shifts -> general -> engineering
-        setSubTab(prev => {
-          if (prev === 'engineering') return 'shifts';
-          if (prev === 'shifts') return 'general';
-          return 'engineering';
-        });
-      }
-    }
-  };
 
   const handleDayClickOrDoubleTap = (dateString: string) => {
     const now = Date.now();
@@ -2332,11 +2296,7 @@ export default function CalendarDashboard({
 
       {/* --- SUBTAB VIEW 1: GENERAL & SHIFT CALENDAR LAYOUT (公司行事曆 & 員工輪班表) --- */}
       {(subTab === 'general' || subTab === 'shifts') && (
-        <div 
-          onTouchStart={handleTouchStart}
-          onTouchEnd={handleTouchEnd}
-          className="grid grid-cols-1 lg:grid-cols-12 gap-4 text-left font-sans"
-        >
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 text-left font-sans">
           
           {/* LEFT PANEL: Interactive Grid and Day Listing */}
           <div className="lg:col-span-8 space-y-4 min-w-0 max-w-full">
@@ -4054,11 +4014,7 @@ export default function CalendarDashboard({
 
       {/* --- SUBTAB VIEW 2: CONSOLIDATED ENGINEERING SCHEDULE (工程進度橫向月曆總表) --- */}
       {subTab === 'engineering' && (
-        <div
-          onTouchStart={handleTouchStart}
-          onTouchEnd={handleTouchEnd}
-          className="bg-white border border-slate-200 rounded-xl p-3 sm:p-4 shadow-xs text-left space-y-3"
-        >
+        <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-4 shadow-xs text-left space-y-3">
           {/* Top Dispatch Toolbar */}
           <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 border-b border-slate-200 pb-3">
             {/* Title & Unboxed Inline Summary */}

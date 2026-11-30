@@ -19,7 +19,7 @@ import {
   setLogLevel
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { Quotation, QuotationStatus, UserAccount, QuoteSettings, StandardItem, CalendarEvent, ProjectTemplate, DOrder } from '../types';
+import { Quotation, QuotationStatus, UserAccount, QuoteSettings, StandardItem, CalendarEvent, ProjectTemplate, DOrder, EngineeringTeam } from '../types';
 import { DEFAULT_CATEGORIES, DEFAULT_STANDARD_ITEMS, DEFAULT_SETTINGS } from '../defaults';
 
 // Set Firebase log level to silent to suppress internal connection retry noise in offline/reconnecting mode
@@ -62,15 +62,21 @@ export const sanitizeObject = <T>(obj: T): T => {
 // Initialize Firebase with the config and custom firestoreDatabaseId
 const app = initializeApp(firebaseConfig);
 
-export const db = initializeFirestore(
-  app,
-  {
-    localCache: persistentLocalCache({
-      tabManager: persistentMultipleTabManager()
-    })
-  },
-  firebaseConfig.firestoreDatabaseId || '(default)'
-);
+export const db = typeof window !== 'undefined'
+  ? initializeFirestore(
+      app,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager()
+        })
+      },
+      firebaseConfig.firestoreDatabaseId || '(default)'
+    )
+  : initializeFirestore(
+      app,
+      {},
+      firebaseConfig.firestoreDatabaseId || '(default)'
+    );
 
 // Test Firestore backend connection gracefully
 export async function testFirestoreConnection() {
@@ -979,6 +985,48 @@ export const deleteDOrderFromFirestore = async (id: string) => {
   }
 };
 
+// --- CRUD FOR ENGINEERING TEAMS (工程團隊管理) ---
+export const listenToEngineeringTeams = (callback: (teams: EngineeringTeam[]) => void) => {
+  const teamsRef = collection(db, 'engineering_teams');
+  return onSnapshot(teamsRef, (snapshot) => {
+    const teams: EngineeringTeam[] = [];
+    snapshot.forEach((docSnap) => {
+      teams.push(docSnap.data() as EngineeringTeam);
+    });
+    teams.sort((a, b) => {
+      if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+      return (a.createdAt || 0) - (b.createdAt || 0);
+    });
+    callback(teams);
+  }, (err) => {
+    handleFirestoreError(err, OperationType.GET, 'engineering_teams');
+  });
+};
+
+export const saveEngineeringTeamToFirestore = async (team: EngineeringTeam) => {
+  const path = `engineering_teams/${team.id}`;
+  try {
+    const docRef = doc(db, 'engineering_teams', team.id);
+    const sanitized = sanitizeObject({
+      ...team,
+      updatedAt: Date.now()
+    });
+    await setDoc(docRef, sanitized);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+};
+
+export const deleteEngineeringTeamFromFirestore = async (id: string) => {
+  const path = `engineering_teams/${id}`;
+  try {
+    const docRef = doc(db, 'engineering_teams', id);
+    await deleteDoc(docRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+};
+
 // --- FIREBASE BACKUP MANAGEMENT ---
 
 export interface FirebaseBackup {
@@ -1099,7 +1147,8 @@ export const createFirebaseBackup = async (
       'shared_data',
       'calendar_events',
       'project_templates',
-      'd_orders'
+      'd_orders',
+      'engineering_teams'
     ];
 
     const backupData: Record<string, any[]> = {};
@@ -1318,7 +1367,8 @@ export const restoreFirebaseBackupDataDirectly = async (backupData: any): Promis
     'shared_data',
     'calendar_events',
     'project_templates',
-    'd_orders'
+    'd_orders',
+    'engineering_teams'
   ];
 
   for (const colName of collectionsToRestore) {
@@ -1539,6 +1589,25 @@ export const fetchDOrders = async (): Promise<DOrder[]> => {
   });
   orders.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   return orders;
+};
+
+export const fetchEngineeringTeams = async (): Promise<EngineeringTeam[]> => {
+  const teamsRef = collection(db, 'engineering_teams');
+  try {
+    const snapshot = await getDocs(teamsRef);
+    const teams: EngineeringTeam[] = [];
+    snapshot.forEach((docSnap) => {
+      teams.push(docSnap.data() as EngineeringTeam);
+    });
+    teams.sort((a, b) => {
+      if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+      return (a.createdAt || 0) - (b.createdAt || 0);
+    });
+    return teams;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, 'engineering_teams');
+    return [];
+  }
 };
 
 export const fetchBackups = async (): Promise<FirebaseBackup[]> => {

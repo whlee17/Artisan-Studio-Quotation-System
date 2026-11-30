@@ -8,7 +8,7 @@ import {
   Phone, Layers, Maximize2, Minimize2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { CalendarEvent, Quotation, UserAccount, ScheduleStep, QuoteSettings, LeaveCategory } from '../types';
+import { CalendarEvent, Quotation, UserAccount, ScheduleStep, QuoteSettings, LeaveCategory, EngineeringTeam } from '../types';
 import { 
   calculateEmployeeLeaveBalances, 
   createLieuGrantFromWorkEvent, 
@@ -305,6 +305,12 @@ interface CalendarDashboardProps {
   isMobile?: boolean;
   settings?: QuoteSettings;
   onUpdateSettings?: (newSettings: QuoteSettings) => Promise<void> | void;
+  engineeringTeams?: EngineeringTeam[];
+  canManageEngineeringTeams?: boolean;
+  canViewEngineeringTeamsTab?: boolean;
+  onUpdateQuotationSteps?: (quoteId: string, steps: ScheduleStep[]) => Promise<void>;
+  onOpenEngineeringTeamsTab?: () => void;
+  requestedSubTab?: { tab: 'general' | 'shifts' | 'engineering'; nonce: number } | null;
 }
 
 export default function CalendarDashboard({
@@ -320,10 +326,21 @@ export default function CalendarDashboard({
   accountsList = [],
   isMobile: isMobileProp,
   settings,
-  onUpdateSettings
+  onUpdateSettings,
+  engineeringTeams = [],
+  canManageEngineeringTeams,
+  canViewEngineeringTeamsTab = false,
+  onUpdateQuotationSteps,
+  onOpenEngineeringTeamsTab,
+  requestedSubTab
 }: CalendarDashboardProps) {
   // Sub-tabs: General Calendar (公司行事曆) vs Staff Holiday Shifts (員工輪班表) vs Construction Calendar (工程日曆)
   const [subTab, setSubTab] = useState<'general' | 'shifts' | 'engineering'>('general');
+  useEffect(() => {
+    if (requestedSubTab?.tab) {
+      setSubTab(requestedSubTab.tab);
+    }
+  }, [requestedSubTab]);
   const [permissionError, setPermissionError] = useState<string | null>(null);
   
   // Calendar month state
@@ -353,6 +370,12 @@ export default function CalendarDashboard({
   const [engSearchQuery, setEngSearchQuery] = useState<string>('');
   const [engScopeFilter, setEngScopeFilter] = useState<'month' | 'today' | 'all'>('month');
   const [engDensityMode, setEngDensityMode] = useState<'fit' | 'expanded'>('fit');
+  const [engTeamFilter, setEngTeamFilter] = useState<string>('all');
+  const [stepAssignTarget, setStepAssignTarget] = useState<{
+    quoteId: string;
+    stepIndex: number;
+  } | null>(null);
+  const [isSavingStepTeam, setIsSavingStepTeam] = useState<boolean>(false);
   const [engDetailProject, setEngDetailProject] = useState<{
     quote: Quotation;
     steps: Array<{
@@ -369,6 +392,8 @@ export default function CalendarDashboard({
       isDone: boolean;
       stepIndex: number;
       laneIndex: number;
+      teamId?: string;
+      teamName?: string;
     }>;
     projectStartDate: string;
     projectEndDate: string;
@@ -1964,6 +1989,43 @@ export default function CalendarDashboard({
     });
   }, [quotations, engSearchQuery]);
 
+  const effectiveCanManageEngTeams =
+    typeof canManageEngineeringTeams === 'boolean'
+      ? canManageEngineeringTeams
+      : hasPermission(currentUser, 'feat_manage_engineering_teams');
+
+  const teamsById = useMemo(() => {
+    const map: Record<string, EngineeringTeam> = {};
+    engineeringTeams.forEach(t => {
+      map[t.id] = t;
+    });
+    return map;
+  }, [engineeringTeams]);
+
+  const handleAssignStepTeam = async (quote: Quotation, stepIndex: number, teamId: string | null) => {
+    if (!effectiveCanManageEngTeams) {
+      setPermissionError('您沒有指派或修改工程團隊的權限');
+      return;
+    }
+    if (!onUpdateQuotationSteps) return;
+    const team = teamId ? teamsById[teamId] : null;
+    setIsSavingStepTeam(true);
+    try {
+      const updatedSteps = (quote.scheduleSteps || []).map((st, idx) =>
+        idx === stepIndex
+          ? {
+              ...st,
+              teamId: team ? team.id : undefined,
+              teamName: team ? team.name : undefined
+            }
+          : st
+      );
+      await onUpdateQuotationSteps(quote.id, updatedSteps);
+    } finally {
+      setIsSavingStepTeam(false);
+    }
+  };
+
   type ResolvedEngStep = {
     quoteId: string;
     internalNumber: string;
@@ -1978,6 +2040,8 @@ export default function CalendarDashboard({
     isDone: boolean;
     stepIndex: number;
     laneIndex: number;
+    teamId?: string;
+    teamName?: string;
   };
 
   // Resolve full chronological & parallel schedule per project (skipping weekends, HK holidays & CNY 2/4-2/15)
@@ -2085,7 +2149,9 @@ export default function CalendarDashboard({
           isCurrent,
           isDone,
           stepIndex,
-          laneIndex: 0
+          laneIndex: 0,
+          teamId: step.teamId || undefined,
+          teamName: step.teamName || undefined
         });
       });
 
@@ -2199,18 +2265,30 @@ export default function CalendarDashboard({
     return result;
   }, [currentYear, currentMonth, getEngDayOffReason, constructionStepsByDate]);
 
-  // Projects filtered by selected scope ('month' | 'today' | 'all')
+  // Projects filtered by selected scope ('month' | 'today' | 'all') and team filter
   const visibleEngProjects = useMemo(() => {
     const daysCount = new Date(currentYear, currentMonth + 1, 0).getDate();
     const monthStartStr = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-01`;
     const monthEndStr = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(daysCount).padStart(2, '0')}`;
 
     const filtered = engProjectTimelines.filter(proj => {
-      if (engScopeFilter === 'today') {
-        return proj.isActiveToday;
+      if (engScopeFilter === 'today' && !proj.isActiveToday) {
+        return false;
       }
-      if (engScopeFilter === 'month') {
-        return proj.steps.some(s => s.startDate <= monthEndStr && s.endDate >= monthStartStr);
+      if (engScopeFilter === 'month' && !proj.steps.some(s => s.startDate <= monthEndStr && s.endDate >= monthStartStr)) {
+        return false;
+      }
+      if (engTeamFilter !== 'all') {
+        const relevantSteps =
+          engScopeFilter === 'month'
+            ? proj.steps.filter(s => s.startDate <= monthEndStr && s.endDate >= monthStartStr)
+            : engScopeFilter === 'today'
+            ? proj.activeTodaySteps
+            : proj.steps;
+        if (engTeamFilter === 'unassigned') {
+          return relevantSteps.some(s => !s.teamId);
+        }
+        return relevantSteps.some(s => s.teamId === engTeamFilter);
       }
       return true;
     });
@@ -2220,7 +2298,7 @@ export default function CalendarDashboard({
       if (a.isAllDone !== b.isAllDone) return a.isAllDone ? 1 : -1;
       return a.projectStartDate.localeCompare(b.projectStartDate);
     });
-  }, [engProjectTimelines, engScopeFilter, currentYear, currentMonth]);
+  }, [engProjectTimelines, engScopeFilter, engTeamFilter, currentYear, currentMonth]);
 
   const engSummaryStats = useMemo(() => {
     const daysCount = new Date(currentYear, currentMonth + 1, 0).getDate();
@@ -4150,8 +4228,28 @@ export default function CalendarDashboard({
                 </button>
               </div>
 
+              {/* Team Filter Selector */}
+              <select
+                value={engTeamFilter}
+                onChange={(e) => setEngTeamFilter(e.target.value)}
+                className={`px-2.5 py-1.5 text-xs font-bold border rounded-lg bg-white focus:outline-none focus:border-amber-500 cursor-pointer shrink-0 ${
+                  engTeamFilter !== 'all'
+                    ? 'border-amber-400 text-amber-800 bg-amber-50/50'
+                    : 'border-slate-200 text-slate-700'
+                }`}
+                title="依負責工程團隊篩選工地"
+              >
+                <option value="all">全部團隊</option>
+                <option value="unassigned">未指派團隊</option>
+                {engineeringTeams.map(t => (
+                  <option key={t.id} value={t.id}>
+                    👷 {t.name} ({t.trade})
+                  </option>
+                ))}
+              </select>
+
               {/* Search Input */}
-              <div className="relative w-full sm:w-52 shrink-0">
+              <div className="relative w-full sm:w-44 shrink-0">
                 <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
                 <input
                   type="text"
@@ -4171,6 +4269,19 @@ export default function CalendarDashboard({
                   </button>
                 )}
               </div>
+
+              {/* Shortcut to Engineering Teams & Monthly Calendar Export */}
+              {canViewEngineeringTeamsTab && onOpenEngineeringTeamsTab && (
+                <button
+                  type="button"
+                  onClick={onOpenEngineeringTeamsTab}
+                  className="px-2.5 py-1.5 text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                  title="前往工程團隊管理及匯出每月工作月曆"
+                >
+                  <Users className="w-3.5 h-3.5 text-amber-400" />
+                  <span>團隊管理 / 匯出月曆</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -4240,7 +4351,7 @@ export default function CalendarDashboard({
                           </span>
                         </div>
                         <span className="text-[10px] text-slate-400 font-normal block mt-0.5 truncate">
-                          點擊工地查看全期 · 點擊日期查看派工
+                          點擊工地查看全期 · 點擊工序色條指派團隊
                         </span>
                       </th>
 
@@ -4492,26 +4603,39 @@ export default function CalendarDashboard({
                                           ? { marginLeft: '-2px', width: 'calc(100%)' }
                                           : { marginLeft: '-2px', width: 'calc(100% + 3px)' };
 
+                                      const assignedTeam = step.teamId ? teamsById[step.teamId] : undefined;
+                                      const resolvedTeamName = assignedTeam?.name || step.teamName || '';
                                       const showCheck = step.isDone && (engDensityMode === 'expanded' ? spanLen >= 2 : spanLen >= 3);
                                       const showDays = engDensityMode === 'expanded' ? spanLen >= 2 : spanLen >= 4;
-                                      const barLabel = `${showCheck ? '✓ ' : ''}${step.stepName}${showDays ? ` (${step.days}天)` : ''}`;
+                                      const showTeamTag = Boolean(resolvedTeamName) && (engDensityMode === 'expanded' ? spanLen >= 2 : spanLen >= 3);
+                                      const barLabel = `${showCheck ? '✓ ' : ''}${step.stepName}${showDays ? ` (${step.days}天)` : ''}${showTeamTag ? ` · ${resolvedTeamName}` : ''}`;
 
                                       return (
                                         <div
                                           key={`${step.stepIndex}-${step.stepName}`}
-                                          title={`${displayOrderNo} (${quote.address})\n工序 ${step.stepIndex + 1}: ${step.stepName} (${step.days}天)\n區間: ${step.startDate} ~ ${step.endDate} [${step.isCurrent ? '進行中' : step.isDone ? '已完成' : '待施工'}]`}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setStepAssignTarget({ quoteId: quote.id, stepIndex: step.stepIndex });
+                                          }}
+                                          title={`${displayOrderNo} (${quote.address})\n工序 ${step.stepIndex + 1}: ${step.stepName} (${step.days}天)\n區間: ${step.startDate} ~ ${step.endDate} [${step.isCurrent ? '進行中' : step.isDone ? '已完成' : '待施工'}]\n負責團隊: ${resolvedTeamName ? `${resolvedTeamName}${assignedTeam?.leaderName ? ` (${assignedTeam.leaderName})` : ''}` : '未指派（點擊色條即可指派）'}`}
                                           style={segmentStyle}
-                                          className={`relative h-5 sm:h-6 flex items-center font-bold leading-none select-none ${stepColor.bg} ${roundingClass} ${currentRingClass}`}
+                                          className={`relative h-5 sm:h-6 flex items-center font-bold leading-none select-none cursor-pointer hover:brightness-95 transition-all ${stepColor.bg} ${roundingClass} ${currentRingClass}`}
                                         >
                                           {isSegmentStart && (
                                             <div
-                                              className={`absolute inset-y-0 left-0 flex items-center pointer-events-none z-10 overflow-hidden ${
+                                              className={`absolute inset-y-0 left-0 flex items-center gap-1 pointer-events-none z-10 overflow-hidden ${
                                                 spanLen === 1 ? 'px-0.5' : 'px-1'
                                               }`}
                                               style={{
                                                 width: spanLen === 1 ? '100%' : `calc(${spanLen * 100}% + ${spanLen - 4}px)`
                                               }}
                                             >
+                                              {resolvedTeamName && (
+                                                <span
+                                                  className="w-1.5 h-1.5 rounded-full shrink-0 ring-1 ring-white/90"
+                                                  style={{ backgroundColor: assignedTeam?.color || '#ffffff' }}
+                                                />
+                                              )}
                                               <span
                                                 className={`block w-full whitespace-nowrap overflow-hidden leading-none ${
                                                   spanLen >= 3 || engDensityMode === 'expanded' ? 'text-ellipsis' : ''
@@ -5323,6 +5447,9 @@ export default function CalendarDashboard({
                       const projKey = step.internalNumber || step.customerName || step.quoteId;
                       const projPalette = getProjectColorPalette(projKey);
 
+                      const assignedTeam = step.teamId ? teamsById[step.teamId] : undefined;
+                      const resolvedTeamName = assignedTeam?.name || step.teamName || '';
+
                       return (
                         <div 
                           key={idx} 
@@ -5344,13 +5471,21 @@ export default function CalendarDashboard({
                               {step.internalNumber || '工程'}
                             </span>
                           </div>
-                          <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-[10.5px]">
-                            <div className="flex items-center gap-1 font-bold" style={{ color: projPalette.primaryHex }}>
+                          <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-[10.5px] flex-wrap gap-1.5">
+                            <div className="flex items-center gap-1.5 font-bold flex-wrap" style={{ color: projPalette.primaryHex }}>
                               <Hammer className="w-3.5 h-3.5" style={{ color: projPalette.primaryHex }} />
                               <span>{step.stepName}</span>
                               <span className="text-[9.5px] text-slate-400 font-normal">({step.days}天)</span>
+                              {resolvedTeamName && (
+                                <span
+                                  className="text-[9.5px] font-extrabold text-white px-1.5 py-0.5 rounded"
+                                  style={{ backgroundColor: assignedTeam?.color || '#475569' }}
+                                >
+                                  👷 {resolvedTeamName}
+                                </span>
+                              )}
                             </div>
-                            <div className="flex items-center gap-1">
+                            <div className="flex items-center gap-1.5">
                               <span className="text-[9.5px] text-slate-500 font-mono">
                                 {step.startDate} 至 {step.endDate}
                               </span>
@@ -5361,6 +5496,15 @@ export default function CalendarDashboard({
                                 >
                                   正進行中
                                 </span>
+                              )}
+                              {effectiveCanManageEngTeams && onUpdateQuotationSteps && (
+                                <button
+                                  type="button"
+                                  onClick={() => setStepAssignTarget({ quoteId: step.quoteId, stepIndex: step.stepIndex })}
+                                  className="text-[9.5px] font-bold px-2 py-0.5 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 cursor-pointer"
+                                >
+                                  {resolvedTeamName ? '更換團隊' : '指派團隊'}
+                                </button>
                               )}
                             </div>
                           </div>
@@ -5376,117 +5520,328 @@ export default function CalendarDashboard({
       )}
 
       {/* Project Schedule Detail Modal (opened when clicking first column in Engineering Horizontal Matrix) */}
-      {engDetailProject && (
-        <div
-          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4 animate-fade-in"
-          onClick={() => setEngDetailProject(null)}
-        >
+      {engDetailProject && (() => {
+        const activeDetailProj =
+          engProjectTimelines.find(p => p.quote.id === engDetailProject.quote.id) || engDetailProject;
+        return (
           <div
-            className="bg-white w-[95%] sm:w-full max-w-2xl max-h-[85vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden border border-slate-200 text-left"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4 animate-fade-in"
+            onClick={() => setEngDetailProject(null)}
           >
-            <div className="bg-slate-900 text-white px-4 py-3 flex items-start justify-between gap-3 border-b border-slate-800">
-              <div className="min-w-0 space-y-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-mono tabular-nums text-xs font-extrabold text-amber-300">
-                    {engDetailProject.quote.internalNumber || engDetailProject.quote.id}
-                  </span>
-                  {engDetailProject.quote.internalNumber && (
-                    <span className="font-mono tabular-nums text-[11px] text-slate-400">
-                      {engDetailProject.quote.id}
+            <div
+              className="bg-white w-[95%] sm:w-full max-w-2xl max-h-[85vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden border border-slate-200 text-left"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="bg-slate-900 text-white px-4 py-3 flex items-start justify-between gap-3 border-b border-slate-800">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-mono tabular-nums text-xs font-extrabold text-amber-300">
+                      {activeDetailProj.quote.internalNumber || activeDetailProj.quote.id}
                     </span>
-                  )}
-                  <span className="text-xs text-slate-300">·</span>
-                  <span className="text-xs font-bold text-white">
-                    {engDetailProject.quote.customerName}
-                  </span>
+                    {activeDetailProj.quote.internalNumber && (
+                      <span className="font-mono tabular-nums text-[11px] text-slate-400">
+                        {activeDetailProj.quote.id}
+                      </span>
+                    )}
+                    <span className="text-xs text-slate-300">·</span>
+                    <span className="text-xs font-bold text-white">
+                      {activeDetailProj.quote.customerName}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-300 flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span>{activeDetailProj.quote.address || '未填寫地址'}</span>
+                  </p>
                 </div>
-                <p className="text-xs text-slate-300 flex items-center gap-1.5">
-                  <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>{engDetailProject.quote.address || '未填寫地址'}</span>
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEngDetailProject(null)}
-                className="p-1 text-slate-400 hover:text-white rounded cursor-pointer shrink-0"
-                title="關閉"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-4 overflow-y-auto space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 border-b border-slate-100 pb-2.5">
-                <div className="flex flex-wrap items-center gap-3">
-                  <span className="font-mono tabular-nums">
-                    總工期：<strong className="text-slate-900">{engDetailProject.projectStartDate}</strong> ~ <strong className="text-slate-900">{engDetailProject.projectEndDate}</strong>
-                  </span>
-                  {engDetailProject.quote.phone && (
-                    <span className="inline-flex items-center gap-1 font-mono tabular-nums">
-                      <Phone className="w-3 h-3 text-slate-400" />
-                      {engDetailProject.quote.phone}
-                    </span>
-                  )}
-                  {(engDetailProject.quote.assignedTo || engDetailProject.quote.designer) && (
-                    <span className="inline-flex items-center gap-1">
-                      <User className="w-3 h-3 text-slate-400" />
-                      負責人：{engDetailProject.quote.assignedTo || engDetailProject.quote.designer}
-                    </span>
-                  )}
-                </div>
-                <span className="font-mono tabular-nums text-slate-500">
-                  進度 {engDetailProject.steps.filter(s => s.isDone).length} / {engDetailProject.steps.length} 項工序
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setEngDetailProject(null)}
+                  className="p-1 text-slate-400 hover:text-white rounded cursor-pointer shrink-0"
+                  title="關閉"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
 
-              <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
-                {engDetailProject.steps.map(step => {
-                  const stepColor = getGanttStepColor(step.stepIndex);
-                  return (
-                    <div
-                      key={`${step.stepIndex}-${step.stepName}`}
-                      className={`px-3 py-2.5 flex items-center justify-between gap-3 text-xs ${
-                        step.isCurrent ? 'bg-amber-50/70' : 'bg-white'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className={`w-6 h-6 rounded-md flex items-center justify-center text-[11px] font-mono tabular-nums font-bold shrink-0 ${stepColor.bg}`}
-                        >
-                          {step.stepIndex + 1}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
-                            <span>{step.stepName}</span>
-                            {step.isParallel && (
-                              <span className="text-[10px] text-amber-700 font-semibold">
-                                (並行工序)
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
-                            {step.startDate} ~ {step.endDate} · {step.days} 工作天
+              <div className="p-4 overflow-y-auto space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 border-b border-slate-100 pb-2.5">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="font-mono tabular-nums">
+                      總工期：<strong className="text-slate-900">{activeDetailProj.projectStartDate}</strong> ~ <strong className="text-slate-900">{activeDetailProj.projectEndDate}</strong>
+                    </span>
+                    {activeDetailProj.quote.phone && (
+                      <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                        <Phone className="w-3 h-3 text-slate-400" />
+                        {activeDetailProj.quote.phone}
+                      </span>
+                    )}
+                    {(activeDetailProj.quote.assignedTo || activeDetailProj.quote.designer) && (
+                      <span className="inline-flex items-center gap-1">
+                        <User className="w-3 h-3 text-slate-400" />
+                        負責人：{activeDetailProj.quote.assignedTo || activeDetailProj.quote.designer}
+                      </span>
+                    )}
+                  </div>
+                  <span className="font-mono tabular-nums text-slate-500">
+                    進度 {activeDetailProj.steps.filter(s => s.isDone).length} / {activeDetailProj.steps.length} 項工序
+                  </span>
+                </div>
+
+                <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                  {activeDetailProj.steps.map(step => {
+                    const stepColor = getGanttStepColor(step.stepIndex);
+                    const assignedTeam = step.teamId ? teamsById[step.teamId] : undefined;
+                    const resolvedTeamName = assignedTeam?.name || step.teamName || '';
+
+                    return (
+                      <div
+                        key={`${step.stepIndex}-${step.stepName}`}
+                        className={`px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs ${
+                          step.isCurrent ? 'bg-amber-50/70' : 'bg-white'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={`w-6 h-6 rounded-md flex items-center justify-center text-[11px] font-mono tabular-nums font-bold shrink-0 ${stepColor.bg}`}
+                          >
+                            {step.stepIndex + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                              <span>{step.stepName}</span>
+                              {step.isParallel && (
+                                <span className="text-[10px] text-amber-700 font-semibold">
+                                  (並行工序)
+                                </span>
+                              )}
+                              {step.isCurrent ? (
+                                <span className="text-[10px] font-extrabold text-amber-700 bg-amber-100 px-1.5 py-0.2 rounded">進行中</span>
+                              ) : step.isDone ? (
+                                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded">已完成</span>
+                              ) : (
+                                <span className="text-[10px] font-semibold text-slate-400">待施工</span>
+                              )}
+                            </div>
+                            <div className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
+                              {step.startDate} ~ {step.endDate} · {step.days} 工作天
+                            </div>
                           </div>
                         </div>
+
+                        <div className="flex items-center gap-2 shrink-0 justify-end">
+                          {effectiveCanManageEngTeams && onUpdateQuotationSteps ? (
+                            <select
+                              disabled={isSavingStepTeam}
+                              value={step.teamId || ''}
+                              onChange={(e) =>
+                                handleAssignStepTeam(
+                                  activeDetailProj.quote,
+                                  step.stepIndex,
+                                  e.target.value || null
+                                )
+                              }
+                              className={`px-2.5 py-1.5 text-xs font-bold border rounded-lg focus:outline-none focus:border-amber-500 cursor-pointer max-w-[200px] ${
+                                step.teamId
+                                  ? 'border-slate-300 bg-white text-slate-900'
+                                  : 'border-dashed border-amber-300 bg-amber-50/40 text-amber-800'
+                              }`}
+                            >
+                              <option value="">-- 未指派團隊 --</option>
+                              {engineeringTeams
+                                .filter(t => t.isActive || t.id === step.teamId)
+                                .map(t => (
+                                  <option key={t.id} value={t.id}>
+                                    👷 {t.name} ({t.trade})
+                                  </option>
+                                ))}
+                            </select>
+                          ) : resolvedTeamName ? (
+                            <span
+                              className="px-2 py-1 rounded-lg text-[11px] font-bold text-white"
+                              style={{ backgroundColor: assignedTeam?.color || '#475569' }}
+                            >
+                              👷 {resolvedTeamName}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">未指派團隊</span>
+                          )}
+                        </div>
                       </div>
-                      <div className="shrink-0 text-right text-[11px] font-bold">
-                        {step.isCurrent ? (
-                          <span className="text-amber-700">進行中</span>
-                        ) : step.isDone ? (
-                          <span className="text-emerald-700">已完成</span>
-                        ) : (
-                          <span className="text-slate-400">待施工</span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
+
+      {/* Step Team Quick Assignment Modal (opened when clicking any step bar in Engineering Horizontal Matrix) */}
+      {stepAssignTarget && (() => {
+        const targetProj = engProjectTimelines.find(p => p.quote.id === stepAssignTarget.quoteId);
+        const targetStep = targetProj?.steps.find(s => s.stepIndex === stepAssignTarget.stepIndex);
+        if (!targetProj || !targetStep) return null;
+
+        const currentTeam = targetStep.teamId ? teamsById[targetStep.teamId] : undefined;
+
+        return (
+          <div
+            className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4 animate-fade-in"
+            onClick={() => setStepAssignTarget(null)}
+          >
+            <div
+              className="bg-white w-[95%] sm:w-full max-w-lg max-h-[88vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden border border-slate-200 text-left"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="bg-slate-900 text-white px-4 py-3.5 flex items-start justify-between gap-3">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[10px] font-extrabold bg-amber-500/20 text-amber-300 border border-amber-500/40 px-2 py-0.5 rounded">
+                      👷 工序指派工程團隊
+                    </span>
+                    <span className="font-mono text-xs font-bold text-slate-300">
+                      {targetProj.quote.internalNumber || targetProj.quote.id}
+                    </span>
+                  </div>
+                  <h4 className="text-sm font-black text-white truncate">
+                    工序 #{targetStep.stepIndex + 1}：{targetStep.stepName}
+                  </h4>
+                  <p className="text-xs text-slate-300 flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span className="truncate">{targetProj.quote.address || targetProj.quote.customerName}</span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setStepAssignTarget(null)}
+                  className="p-1 text-slate-400 hover:text-white rounded cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-4 overflow-y-auto space-y-3.5 text-xs">
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono font-bold text-slate-700">
+                    施工區間：{targetStep.startDate} ~ {targetStep.endDate}（{targetStep.days} 天）
+                  </span>
+                  {currentTeam || targetStep.teamName ? (
+                    <span
+                      className="px-2 py-0.5 rounded-md text-[11px] font-extrabold text-white"
+                      style={{ backgroundColor: currentTeam?.color || '#475569' }}
+                    >
+                      目前：{currentTeam?.name || targetStep.teamName}
+                    </span>
+                  ) : (
+                    <span className="text-[11px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                      尚未指派團隊
+                    </span>
+                  )}
+                </div>
+
+                {!effectiveCanManageEngTeams ? (
+                  <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 font-bold text-center">
+                    您目前沒有「管理與指派工程團隊」的權限，僅可檢視指派狀態。
+                  </div>
+                ) : engineeringTeams.length === 0 ? (
+                  <div className="p-5 border border-dashed border-slate-300 rounded-xl text-center space-y-2">
+                    <p className="font-bold text-slate-600">尚未建立任何工程團隊</p>
+                    {canViewEngineeringTeamsTab && onOpenEngineeringTeamsTab && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStepAssignTarget(null);
+                          onOpenEngineeringTeamsTab();
+                        }}
+                        className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold cursor-pointer"
+                      >
+                        前往新增工程團隊
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="font-extrabold text-slate-700">點擊下方工程團隊立即指派：</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {engineeringTeams
+                        .filter(t => t.isActive || t.id === targetStep.teamId)
+                        .map(team => {
+                          const isAssigned = targetStep.teamId === team.id;
+                          return (
+                            <button
+                              key={team.id}
+                              type="button"
+                              disabled={isSavingStepTeam}
+                              onClick={async () => {
+                                await handleAssignStepTeam(targetProj.quote, targetStep.stepIndex, team.id);
+                                setStepAssignTarget(null);
+                              }}
+                              className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                                isAssigned
+                                  ? 'bg-amber-50 border-amber-500 ring-1 ring-amber-500'
+                                  : 'bg-white hover:bg-slate-50 border-slate-200 hover:border-slate-300'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className="w-3 h-3 rounded-full shrink-0"
+                                  style={{ backgroundColor: team.color }}
+                                />
+                                <div className="min-w-0">
+                                  <div className="font-extrabold text-slate-900 truncate">{team.name}</div>
+                                  <div className="text-[10.5px] text-slate-500 truncate">
+                                    {team.trade}{team.leaderName ? ` · ${team.leaderName}` : ''}
+                                  </div>
+                                </div>
+                              </div>
+                              {isAssigned && <Check className="w-4 h-4 text-amber-600 shrink-0" />}
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="border-t border-slate-100 pt-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    {effectiveCanManageEngTeams && targetStep.teamId && (
+                      <button
+                        type="button"
+                        disabled={isSavingStepTeam}
+                        onClick={async () => {
+                          await handleAssignStepTeam(targetProj.quote, targetStep.stepIndex, null);
+                          setStepAssignTarget(null);
+                        }}
+                        className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg font-bold cursor-pointer"
+                      >
+                        清除此工序指派
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStepAssignTarget(null);
+                        setEngDetailProject(targetProj);
+                      }}
+                      className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-bold cursor-pointer"
+                    >
+                      查看此單位全期工序
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setStepAssignTarget(null)}
+                    className="px-4 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-bold cursor-pointer"
+                  >
+                    關閉
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Long Press Action Modal (Edit & Delete options) */}
       {actionModalEvt && (

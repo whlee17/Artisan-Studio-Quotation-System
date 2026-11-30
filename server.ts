@@ -101,9 +101,11 @@ function startBackupScheduler() {
   }, 30 * 60 * 1000);
 }
 
-// Start schedulers immediately on server boot
-startBackupScheduler();
-startPushScheduler();
+// Start schedulers on non-serverless boot
+if (!process.env.VERCEL) {
+  startBackupScheduler();
+  startPushScheduler();
+}
 
 
 const __filename = fileURLToPath(import.meta.url);
@@ -745,27 +747,31 @@ loadDB();
   app.use('/Tools', express.static(path.resolve(process.cwd(), 'Tools')));
   app.use('/tools', express.static(path.resolve(process.cwd(), 'Tools')));
 
-  // Serve static files in production / Vite middleware in dev
-  if (process.env.NODE_ENV !== "production") {
-    createViteServer({
-      server: { middlewareMode: true },
-      appType: "spa",
-    }).then((vite) => {
+  // Serve static files in production / Vite middleware in dev, then listen
+  async function startServer() {
+    if (process.env.NODE_ENV !== "production") {
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: "spa",
+      });
       app.use(vite.middlewares);
-    }).catch((err) => {
-      console.error("Failed to start Vite dev server middleware", err);
-    });
-  } else {
-    const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    } else {
+      const distPath = path.join(process.cwd(), 'dist');
+      app.use(express.static(distPath));
+      app.get('*', (req, res) => {
+        res.sendFile(path.join(distPath, 'index.html'));
+      });
+    }
+
+    app.listen(PORT, "0.0.0.0", () => {
+      console.log(`Express full-stack server running on http://0.0.0.0:${PORT}`);
     });
   }
 
   if (!process.env.VERCEL) {
-    app.listen(PORT, "0.0.0.0", () => {
-      console.log(`Express full-stack server running on http://0.0.0.0:${PORT}`);
+    startServer().catch((err) => {
+      console.error("Failed to start server:", err);
+      process.exit(1);
     });
   }
 

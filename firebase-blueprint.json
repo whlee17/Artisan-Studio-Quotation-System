@@ -76,7 +76,8 @@
         "companyName": { "type": "string" },
         "bankAccount": { "type": "string" },
         "fpsId": { "type": "string" },
-        "defaultTerms": { "type": "string" }
+        "defaultTerms": { "type": "string" },
+        "engineeringTeamLists": { "type": "array" }
       }
     },
     "ProjectTemplate": {
@@ -127,6 +128,27 @@
         "createdBy": { "type": "string" }
       },
       "required": ["id", "filename", "createdAt", "dataJson", "size", "createdBy"]
+    },
+    "EngineeringTeam": {
+      "title": "EngineeringTeam",
+      "description": "Engineering team directory and dispatch assignment entity",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "trade": { "type": "string" },
+        "listId": { "type": "string" },
+        "leaderName": { "type": "string" },
+        "phone": { "type": "string" },
+        "color": { "type": "string" },
+        "members": { "type": "string" },
+        "remarks": { "type": "string" },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "integer" },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["id", "name", "trade", "color", "isActive", "createdBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -165,6 +187,10 @@
     "/shared_data/settings": {
       "schema": "SharedSettings",
       "description": "Global shared settings document"
+    },
+    "/engineering_teams/{teamId}": {
+      "schema": "EngineeringTeam",
+      "description": "Collection of engineering teams for construction step dispatch"
     }
   }
 }

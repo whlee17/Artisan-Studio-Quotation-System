@@ -55,6 +55,8 @@ export interface ScheduleStep {
   endDate?: string;
   isParallel?: boolean; // 是否與上一工序同時進行 / 並行施工
   customStartDate?: string; // 用戶自訂之開始日期
+  teamId?: string; // 指派負責之工程團隊 ID
+  teamName?: string; // 指派團隊名稱備份
 }
 
 export interface DiscountEntry {
@@ -243,6 +245,7 @@ export interface QuoteSettings {
   showMobileCalendarDayList?: boolean;
   customUnits?: string[]; // 自訂工程單位清單 (由管理員在一般設定維護)
   holidayManagement?: HolidayManagementData; // 假期管理全體資料庫
+  engineeringTeamLists?: EngineeringTeamList[]; // 工程團隊自訂分類清單
 }
 
 export type LeaveCategory = 'annual' | 'regular' | 'lieu' | 'sick' | 'other';
@@ -379,6 +382,30 @@ export interface DOrder {
   step6Designer?: string;
   step6InternalNumber?: string;
 }
+
+export interface EngineeringTeamList {
+  id: string;
+  name: string;
+  color?: string;
+  order?: number;
+}
+
+export interface EngineeringTeam {
+  id: string;
+  name: string;
+  trade: string;
+  listId?: string;
+  leaderName?: string;
+  phone?: string;
+  color: string;
+  members?: string;
+  remarks?: string;
+  isActive: boolean;
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 
 
 

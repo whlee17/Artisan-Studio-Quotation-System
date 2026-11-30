@@ -18,12 +18,13 @@ import {
   sendServerTestPush, 
   DevicePushDiagnostics 
 } from './lib/pushClient';
-import { Quotation, QuotationItem, QuotationStatus, StandardItem, QuoteSettings, BackupData, PaymentStage, ScheduleStep, UserAccount, CalendarEvent, VariationOrder, ProjectTemplate, DOrder, TermsTemplate } from './types';
+import { Quotation, QuotationItem, QuotationStatus, StandardItem, QuoteSettings, BackupData, PaymentStage, ScheduleStep, UserAccount, CalendarEvent, VariationOrder, ProjectTemplate, DOrder, TermsTemplate, EngineeringTeam } from './types';
 import { InternalChecklist } from './components/InternalChecklist';
 import { AnalyticsDashboard } from './components/AnalyticsDashboard';
 import { DatabaseManagerModal } from './components/DatabaseManagerModal';
 import { SystemManualModal } from './components/SystemManualModal';
 import EngineeringToolsDashboard from './components/EngineeringToolsDashboard';
+import EngineeringTeamsDashboard from './components/EngineeringTeamsDashboard';
 import HolidayManagementPage from './components/HolidayManagementPage';
 import { getPublicHolidaysMap, HK_PUBLIC_HOLIDAYS_MAP, isEventBelongsToEmployee } from './lib/holidayManagement';
 import { DEFAULT_CATEGORIES, DEFAULT_STANDARD_ITEMS, DEFAULT_SETTINGS, DEFAULT_TERMS_TEMPLATES, DEFAULT_TERMS_TEXT, DEFAULT_UNITS } from './defaults';
@@ -59,6 +60,9 @@ import {
   listenToDOrders,
   saveDOrderToFirestore,
   deleteDOrderFromFirestore,
+  listenToEngineeringTeams,
+  saveEngineeringTeamToFirestore,
+  deleteEngineeringTeamFromFirestore,
   createFirebaseBackup,
   getBackupDataJson,
   restoreFirebaseBackup,
@@ -73,6 +77,7 @@ import {
   fetchCalendarEvents,
   fetchProjectTemplates,
   fetchDOrders,
+  fetchEngineeringTeams,
   fetchBackups
 } from './lib/firebase';
 import CalendarDashboard, { getUserColorPalette, USER_COLOR_PALETTES } from './components/CalendarDashboard';
@@ -2555,6 +2560,37 @@ const APP_CHANGELOG = [
     details: [
       '修復並行工序斷層與窄欄文字截斷問題 (Stable Parallel Lanes & Full Bar Labels)：為各工地工序固定水平軌道 (laneIndex)，避免並行工序導致橫條上下錯位斷裂；同步改用單一純文字標籤與精簡窄格內距，解決短工期橫條僅顯示「...」或「✓ ...」之問題，並強化跨格無縫銜接。'
     ]
+  },
+  {
+    version: '3.2.72',
+    date: '2026-11-29',
+    details: [
+      '新增「工程團隊 & 派工月曆」大分頁 (Engineering Teams & Dispatch Calendar)：支援建立、編輯、停用與刪除工程團隊資料（含工種專長、領班姓名、聯絡電話、識別色及人員備註），並提供未指派工序一覽及多工地同日撞期提醒。',
+      '工程日曆工序即時指派團隊 (Click-to-Assign Team in Engineering Calendar)：支援於「工程進度橫向月曆」點擊任一單位工序色條或單位明細視窗指派/更換工程團隊，並支援依工程團隊篩選施工地盤。',
+      '匯出工程團隊專屬每月工作月曆 (Monthly Per-Team Calendar Export)：支援為各工程團隊產出獨立之每月施工工作月曆（含7欄月曆格、單位地址及工序明細），並可一鍵列印/PDF、匯出 PNG 圖檔、匯出獨立 HTML 手機月曆及複製 WhatsApp 文字派工表。',
+      '納入系統權限控制列表 (Permissions Integration)：於帳號權限矩陣新增分頁存取權「工程團隊 & 派工月曆 (page_engineering_teams)」及功能權限「管理與指派工程團隊 (feat_manage_engineering_teams)」，完整支援預設權限範本及個別/批量權限管控。'
+    ]
+  },
+  {
+    version: '3.2.73',
+    date: '2026-11-30',
+    details: [
+      '修復開發伺服器啟動與預覽連線問題 (Fix Dev Server Startup & Proxy Host Access)：於 vite.config.ts 啟用 allowedHosts 支援預覽網域連線，並調整 server.ts 先等待 Vite 中介層載入完成後再監聽 Port 3000，同時為 Node.js 環境隔離瀏覽器專屬之 Firestore 本地快取設定。'
+    ]
+  },
+  {
+    version: '3.2.74',
+    date: '2026-11-30',
+    details: [
+      '工程團隊月曆頁面支援雙擊編輯團隊詳情 (Double-Click to Edit Engineering Team)：於「團隊每月工作月曆 & 匯出」之工程團隊選擇按鈕新增雙擊事件，具管理權限者雙擊團隊按鈕即可直接開啟編輯工程團隊詳情視窗。'
+    ]
+  },
+  {
+    version: '3.2.75',
+    date: '2026-11-30',
+    details: [
+      '新增工程團隊自訂分類清單功能 (Custom Engineering Team Lists)：支援建立、重新命名、調整順序與刪除自訂工程團隊分類清單，並可一鍵勾選將團隊歸類至對應清單；團隊月曆頁支援依自訂清單分組瀏覽與快速篩選，且編輯/新增團隊時可直接指定所屬清單。'
+    ]
   }
 ];
 
@@ -3485,6 +3521,7 @@ const isProtectedAdmin = (username?: string) => {
 export const PERMISSION_PAGE_ITEMS = [
   { key: 'page_dashboard', label: '數據分析 & 營運 Dashboard', desc: '營運概況、業績指標、利潤統計與報表視覺化' },
   { key: 'page_calendar', label: '行事曆 & 工程日曆', desc: '公司日程、人員輪班表、施工工序排期' },
+  { key: 'page_engineering_teams', label: '工程團隊 & 派工月曆', desc: '管理工程團隊資料、分配工地工序團隊及匯出團隊每月工作月曆' },
   { key: 'page_contracts', label: '工程合約報價總覽', desc: '報價單列表、合約進度、列印與匯出' },
   { key: 'page_payments', label: 'A單收款進度', desc: '各階段收款記錄、款項追蹤與對帳管理' },
   { key: 'page_d_orders', label: 'D單進度表', desc: '設計與工程工序進度表、工序時間軸' },
@@ -3497,6 +3534,7 @@ export const PERMISSION_FEAT_ITEMS = [
   { key: 'feat_delete_contracts', label: '刪除工程合約', desc: '永久刪除既有之報價合約資料' },
   { key: 'feat_confirm_payments', label: '確認收款與對帳', desc: '標記訂金/各期工程款項已收款與完成對帳' },
   { key: 'feat_manage_calendar_events', label: '建立/修改行事曆行程', desc: '新增行程、預約度尺、登記輪班休假' },
+  { key: 'feat_manage_engineering_teams', label: '👷 管理與指派工程團隊', desc: '新增/編輯/刪除工程團隊，並在工程日曆為各單位工序指派負責團隊' },
   { key: 'feat_view_duty_staff', label: '👥 查看員工輪班表「是日上班人員」名單', desc: '檢視當日上班、駐場工地、半日輪班及休假人員' },
   { key: 'feat_calendar_push_all_members', label: '🔔 接收全體成員行事曆推播通知 (08:00)', desc: '允許在每日 08:00 晨間推播中接收全體成員之完整行程、註場及休假清單；未開啟時預設僅推送個人專屬日程' },
   { key: 'feat_manage_d_orders', label: '管理 D單進度步驟', desc: '更新工序進度狀態、工序完成日期與備註' },
@@ -3514,8 +3552,8 @@ export const PERMISSION_PRESET_CONFIGS = [
     description: '開放所有主要分頁與所有核心功能權限',
     badge: 'bg-emerald-100 text-emerald-800 border-emerald-300',
     perms: {
-      page_dashboard: true, page_calendar: true, page_contracts: true, page_payments: true, page_d_orders: true, page_tools: true, page_settings: true,
-      feat_create_contracts: true, feat_delete_contracts: true, feat_confirm_payments: true, feat_manage_calendar_events: true, feat_view_duty_staff: true, feat_calendar_push_all_members: true, feat_manage_d_orders: true, feat_database_view: true, feat_database_admin: true, feat_edit_library: true, feat_edit_templates: true, feat_manage_holidays: true
+      page_dashboard: true, page_calendar: true, page_engineering_teams: true, page_contracts: true, page_payments: true, page_d_orders: true, page_tools: true, page_settings: true,
+      feat_create_contracts: true, feat_delete_contracts: true, feat_confirm_payments: true, feat_manage_calendar_events: true, feat_manage_engineering_teams: true, feat_view_duty_staff: true, feat_calendar_push_all_members: true, feat_manage_d_orders: true, feat_database_view: true, feat_database_admin: true, feat_edit_library: true, feat_edit_templates: true, feat_manage_holidays: true
     }
   },
   {
@@ -3524,18 +3562,18 @@ export const PERMISSION_PRESET_CONFIGS = [
     description: '開放報價合約、A單收款進度、行事曆、D單與工程庫瀏覽',
     badge: 'bg-blue-100 text-blue-800 border-blue-300',
     perms: {
-      page_dashboard: true, page_calendar: true, page_contracts: true, page_payments: true, page_d_orders: true, page_tools: true, page_settings: false,
-      feat_create_contracts: true, feat_delete_contracts: false, feat_confirm_payments: false, feat_manage_calendar_events: true, feat_view_duty_staff: true, feat_calendar_push_all_members: false, feat_manage_d_orders: true, feat_database_view: true, feat_database_admin: false, feat_edit_library: false, feat_edit_templates: false
+      page_dashboard: true, page_calendar: true, page_engineering_teams: true, page_contracts: true, page_payments: true, page_d_orders: true, page_tools: true, page_settings: false,
+      feat_create_contracts: true, feat_delete_contracts: false, feat_confirm_payments: false, feat_manage_calendar_events: true, feat_manage_engineering_teams: false, feat_view_duty_staff: true, feat_calendar_push_all_members: false, feat_manage_d_orders: true, feat_database_view: true, feat_database_admin: false, feat_edit_library: false, feat_edit_templates: false
     }
   },
   {
     id: 'site',
     name: '👷 現場工務 / 工長 (工程與輪班)',
-    description: '開放行事曆、輪班人員名單、D單步驟管理與工程手冊',
+    description: '開放行事曆、工程團隊派工、輪班人員名單、D單步驟管理與工程手冊',
     badge: 'bg-amber-100 text-amber-800 border-amber-300',
     perms: {
-      page_dashboard: false, page_calendar: true, page_contracts: true, page_payments: false, page_d_orders: true, page_tools: true, page_settings: false,
-      feat_create_contracts: false, feat_delete_contracts: false, feat_confirm_payments: false, feat_manage_calendar_events: true, feat_view_duty_staff: true, feat_calendar_push_all_members: false, feat_manage_d_orders: true, feat_database_view: true, feat_database_admin: false, feat_edit_library: false, feat_edit_templates: true
+      page_dashboard: false, page_calendar: true, page_engineering_teams: true, page_contracts: true, page_payments: false, page_d_orders: true, page_tools: true, page_settings: false,
+      feat_create_contracts: false, feat_delete_contracts: false, feat_confirm_payments: false, feat_manage_calendar_events: true, feat_manage_engineering_teams: true, feat_view_duty_staff: true, feat_calendar_push_all_members: false, feat_manage_d_orders: true, feat_database_view: true, feat_database_admin: false, feat_edit_library: false, feat_edit_templates: true
     }
   },
   {
@@ -3544,8 +3582,8 @@ export const PERMISSION_PRESET_CONFIGS = [
     description: '開放數據分析、報價合約檢視、A單收款與對帳確認',
     badge: 'bg-purple-100 text-purple-800 border-purple-300',
     perms: {
-      page_dashboard: true, page_calendar: true, page_contracts: true, page_payments: true, page_d_orders: false, page_tools: true, page_settings: false,
-      feat_create_contracts: false, feat_delete_contracts: false, feat_confirm_payments: true, feat_manage_calendar_events: false, feat_view_duty_staff: true, feat_calendar_push_all_members: false, feat_manage_d_orders: false, feat_database_view: true, feat_database_admin: false, feat_edit_library: false, feat_edit_templates: false
+      page_dashboard: true, page_calendar: true, page_engineering_teams: false, page_contracts: true, page_payments: true, page_d_orders: false, page_tools: true, page_settings: false,
+      feat_create_contracts: false, feat_delete_contracts: false, feat_confirm_payments: true, feat_manage_calendar_events: false, feat_manage_engineering_teams: false, feat_view_duty_staff: true, feat_calendar_push_all_members: false, feat_manage_d_orders: false, feat_database_view: true, feat_database_admin: false, feat_edit_library: false, feat_edit_templates: false
     }
   },
   {
@@ -3554,8 +3592,8 @@ export const PERMISSION_PRESET_CONFIGS = [
     description: '僅開放行事曆與D單基本進度瀏覽',
     badge: 'bg-slate-100 text-slate-700 border-slate-300',
     perms: {
-      page_dashboard: false, page_calendar: true, page_contracts: false, page_payments: false, page_d_orders: true, page_tools: true, page_settings: false,
-      feat_create_contracts: false, feat_delete_contracts: false, feat_confirm_payments: false, feat_manage_calendar_events: false, feat_view_duty_staff: true, feat_calendar_push_all_members: false, feat_manage_d_orders: false, feat_database_view: true, feat_database_admin: false, feat_edit_library: false, feat_edit_templates: false
+      page_dashboard: false, page_calendar: true, page_engineering_teams: true, page_contracts: false, page_payments: false, page_d_orders: true, page_tools: true, page_settings: false,
+      feat_create_contracts: false, feat_delete_contracts: false, feat_confirm_payments: false, feat_manage_calendar_events: false, feat_manage_engineering_teams: false, feat_view_duty_staff: true, feat_calendar_push_all_members: false, feat_manage_d_orders: false, feat_database_view: true, feat_database_admin: false, feat_edit_library: false, feat_edit_templates: false
     }
   },
   {
@@ -3564,8 +3602,8 @@ export const PERMISSION_PRESET_CONFIGS = [
     description: '關閉所有主要分頁與功能權限',
     badge: 'bg-rose-100 text-rose-800 border-rose-300',
     perms: {
-      page_dashboard: false, page_calendar: false, page_contracts: false, page_payments: false, page_d_orders: false, page_tools: false, page_settings: false,
-      feat_create_contracts: false, feat_delete_contracts: false, feat_confirm_payments: false, feat_manage_calendar_events: false, feat_view_duty_staff: false, feat_calendar_push_all_members: false, feat_manage_d_orders: false, feat_database_view: false, feat_database_admin: false, feat_edit_library: false, feat_edit_templates: false
+      page_dashboard: false, page_calendar: false, page_engineering_teams: false, page_contracts: false, page_payments: false, page_d_orders: false, page_tools: false, page_settings: false,
+      feat_create_contracts: false, feat_delete_contracts: false, feat_confirm_payments: false, feat_manage_calendar_events: false, feat_manage_engineering_teams: false, feat_view_duty_staff: false, feat_calendar_push_all_members: false, feat_manage_d_orders: false, feat_database_view: false, feat_database_admin: false, feat_edit_library: false, feat_edit_templates: false
     }
   }
 ];
@@ -3589,6 +3627,7 @@ const hasPermission = (user: UserAccount | null | undefined, permissionKey: stri
   const defaults: Record<string, boolean> = {
     'page_dashboard': true,
     'page_calendar': true,
+    'page_engineering_teams': true,
     'page_contracts': true,
     'page_payments': user.role === 'admin',
     'page_d_orders': true,
@@ -3604,6 +3643,7 @@ const hasPermission = (user: UserAccount | null | undefined, permissionKey: stri
     'feat_delete_contracts': user.role === 'admin',
     'feat_confirm_payments': user.role === 'admin',
     'feat_manage_calendar_events': true,
+    'feat_manage_engineering_teams': user.role === 'admin',
     'feat_view_duty_staff': true,
     'feat_calendar_push_all_members': user.role === 'admin',
     'feat_manage_d_orders': true,
@@ -3829,7 +3869,9 @@ export const getComparableQuoteSnapshot = (quote: Quotation | null | undefined):
           name: (st.name || '').trim(),
           days: Number(st.days) || 0,
           isParallel: !!st.isParallel,
-          customStartDate: st.customStartDate || ''
+          customStartDate: st.customStartDate || '',
+          teamId: st.teamId || '',
+          teamName: st.teamName || ''
         }))
       : [],
     checklist: Array.isArray(migrated.checklist)
@@ -4385,7 +4427,7 @@ export default function App() {
     if (!currentUser) return;
     if (showLoadingSpinner) setIsSyncing(true);
     try {
-      const [quotes, users, userSelf, sharedData, events, templates, orders, backups] = await Promise.all([
+      const [quotes, users, userSelf, sharedData, events, templates, orders, teams, backups] = await Promise.all([
         fetchQuotations(currentUser.role, currentUser.username),
         fetchUsers(),
         fetchCurrentUser(currentUser.username),
@@ -4393,6 +4435,7 @@ export default function App() {
         fetchCalendarEvents(),
         fetchProjectTemplates(),
         fetchDOrders(),
+        fetchEngineeringTeams(),
         fetchBackups()
       ]);
 
@@ -4421,6 +4464,7 @@ export default function App() {
       setCalendarEvents(events);
       setProjectTemplates(templates);
       setDOrders(orders);
+      setEngineeringTeams(teams);
       setFirebaseBackups(backups);
       setLastSyncedAt(new Date());
     } catch (error) {
@@ -4459,8 +4503,10 @@ export default function App() {
   const [internalNumberSort, setInternalNumberSort] = useState<'none' | 'asc' | 'desc'>('none');
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
   const [folderGroupingEnabled, setFolderGroupingEnabled] = useState<boolean>(true);
-  const [activeMainTab, setActiveMainTab] = useState<'dashboard' | 'contracts' | 'payments' | 'calendar' | 'settings' | 'd_orders' | 'tools'>('calendar');
+  const [activeMainTab, setActiveMainTab] = useState<'dashboard' | 'contracts' | 'payments' | 'calendar' | 'engineering_teams' | 'settings' | 'd_orders' | 'tools'>('calendar');
   const [dOrders, setDOrders] = useState<DOrder[]>([]);
+  const [engineeringTeams, setEngineeringTeams] = useState<EngineeringTeam[]>([]);
+  const [calendarRequestedSubTab, setCalendarRequestedSubTab] = useState<{ tab: 'general' | 'shifts' | 'engineering'; nonce: number } | null>(null);
   const settingsRendererRef = useRef<any>(null);
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
   const [projectTemplates, setProjectTemplates] = useState<ProjectTemplate[]>([]);
@@ -5100,6 +5146,7 @@ export default function App() {
     let unsubCalendar = () => {};
     let unsubTemplates = () => {};
     let unsubDOrders = () => {};
+    let unsubTeams = () => {};
     let unsubBackups = () => {};
     let unsubShared = () => {};
 
@@ -5159,6 +5206,11 @@ export default function App() {
           setLastSyncedAt(new Date());
         });
 
+        unsubTeams = listenToEngineeringTeams((teams) => {
+          setEngineeringTeams(teams);
+          setLastSyncedAt(new Date());
+        });
+
         unsubBackups = listenToBackups((backups) => {
           setFirebaseBackups(backups);
           setLastSyncedAt(new Date());
@@ -5199,6 +5251,7 @@ export default function App() {
       unsubCalendar();
       unsubTemplates();
       unsubDOrders();
+      unsubTeams();
       unsubBackups();
       unsubShared();
       if (pollInterval) clearInterval(pollInterval);
@@ -5359,6 +5412,7 @@ export default function App() {
       showMobileCalendarDayList: newSettings.showMobileCalendarDayList !== undefined ? newSettings.showMobileCalendarDayList : globalSettings.showMobileCalendarDayList,
       customUnits: newSettings.customUnits !== undefined ? newSettings.customUnits : (globalSettings.customUnits || DEFAULT_UNITS),
       holidayManagement: newSettings.holidayManagement !== undefined ? newSettings.holidayManagement : globalSettings.holidayManagement,
+      engineeringTeamLists: newSettings.engineeringTeamLists !== undefined ? newSettings.engineeringTeamLists : (globalSettings.engineeringTeamLists || []),
     };
     
     // We update local globalSettings state first for snappy UI, and save to Firestore
@@ -5875,6 +5929,69 @@ export default function App() {
     } catch (error) {
       console.error('Error deleting D-Order progress:', error);
       showToast('刪除D單進度失敗。', 'error');
+    }
+  };
+
+  // --- Engineering Teams CRUD & Step Assignment Handlers ---
+  const handleSaveEngineeringTeam = async (team: EngineeringTeam) => {
+    if (checkReadOnlyAndBlock('儲存工程團隊資料')) return;
+    if (!hasPermission(currentUser, 'feat_manage_engineering_teams')) {
+      showToast('您沒有管理工程團隊的權限。', 'error');
+      return;
+    }
+    try {
+      await saveEngineeringTeamToFirestore(team);
+      setEngineeringTeams(prev => {
+        const exists = prev.some(t => t.id === team.id);
+        if (exists) return prev.map(t => (t.id === team.id ? team : t));
+        return [...prev, team];
+      });
+      showToast(`工程團隊「${team.name}」已儲存`, 'success');
+    } catch (error) {
+      console.error('Error saving engineering team:', error);
+      showToast('儲存工程團隊失敗。', 'error');
+      throw error;
+    }
+  };
+
+  const handleDeleteEngineeringTeam = async (id: string) => {
+    if (checkReadOnlyAndBlock('刪除工程團隊')) return;
+    if (!hasPermission(currentUser, 'feat_manage_engineering_teams')) {
+      showToast('您沒有刪除工程團隊的權限。', 'error');
+      return;
+    }
+    try {
+      await deleteEngineeringTeamFromFirestore(id);
+      setEngineeringTeams(prev => prev.filter(t => t.id !== id));
+      showToast('工程團隊已刪除', 'info');
+    } catch (error) {
+      console.error('Error deleting engineering team:', error);
+      showToast('刪除工程團隊失敗。', 'error');
+      throw error;
+    }
+  };
+
+  const handleUpdateQuotationScheduleSteps = async (quoteId: string, updatedSteps: ScheduleStep[]) => {
+    if (checkReadOnlyAndBlock('指派工程工序團隊')) return;
+    if (!hasPermission(currentUser, 'feat_manage_engineering_teams')) {
+      showToast('您沒有指派工程團隊的權限。', 'error');
+      return;
+    }
+    const targetQuote = quotations.find(q => q.id === quoteId);
+    if (!targetQuote) return;
+    const updatedQuote: Quotation = {
+      ...targetQuote,
+      scheduleSteps: updatedSteps,
+      updatedAt: Date.now(),
+      updatedBy: currentUser?.displayName || currentUser?.username || '系統'
+    };
+    try {
+      await saveQuotationToFirestore(updatedQuote);
+      setQuotations(prev => prev.map(q => (q.id === quoteId ? updatedQuote : q)));
+      showToast('工序負責工程團隊已更新同步', 'success');
+    } catch (error) {
+      console.error('Error updating quotation schedule steps:', error);
+      showToast('更新工程團隊指派失敗。', 'error');
     }
   };
 
@@ -10631,6 +10748,7 @@ ${stagesText}${voText}
         quoteSettings: settings,
         calendarEvents: calendarEvents || [],
         dOrders: dOrders || [],
+        engineeringTeams: engineeringTeams || [],
         projectTemplates: projectTemplates || [],
         termsTemplates: settings?.termsTemplates || []
       };
@@ -13030,6 +13148,20 @@ ${stagesText}${voText}
                   <span>{isPad ? '日曆' : '行事曆 & 工程日曆'}</span>
                 </button>
               )}
+              {hasPermission(currentUser, 'page_engineering_teams') && (
+                <button
+                  type="button"
+                  onClick={() => setActiveMainTab('engineering_teams')}
+                  className={`px-3.5 sm:px-4 md:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-bold border-b-2 transition-all flex items-center gap-1.5 sm:gap-2 cursor-pointer shrink-0 ${
+                    activeMainTab === 'engineering_teams'
+                      ? 'border-amber-600 text-amber-600 font-extrabold'
+                      : 'border-transparent text-gray-500 hover:text-slate-800'
+                  }`}
+                >
+                  <Users className="w-4.5 h-4.5 text-amber-500" />
+                  <span>{isPad ? '團隊' : '工程團隊 & 派工月曆'}</span>
+                </button>
+              )}
               {hasPermission(currentUser, 'page_contracts') && (
                 <button
                   type="button"
@@ -13104,7 +13236,7 @@ ${stagesText}${voText}
           )}
 
           {/* Quick Search and Control Toolbar */}
-          {!editingQuote && activeMainTab !== 'dashboard' && activeMainTab !== 'calendar' && activeMainTab !== 'd_orders' && activeMainTab !== 'settings' && activeMainTab !== 'tools' && (
+          {!editingQuote && activeMainTab !== 'dashboard' && activeMainTab !== 'calendar' && activeMainTab !== 'engineering_teams' && activeMainTab !== 'd_orders' && activeMainTab !== 'settings' && activeMainTab !== 'tools' && (
             <section id="contracts-search-toolbar" className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden transition-all duration-200">
               {/* Primary Search Bar Row */}
               <div className="p-3 sm:p-3.5 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
@@ -16554,6 +16686,33 @@ ${stagesText}${voText}
               isMobile={isMobile}
               settings={settings}
               onUpdateSettings={syncSettings}
+              engineeringTeams={engineeringTeams}
+              canManageEngineeringTeams={hasPermission(currentUser, 'feat_manage_engineering_teams')}
+              canViewEngineeringTeamsTab={hasPermission(currentUser, 'page_engineering_teams')}
+              onUpdateQuotationSteps={handleUpdateQuotationScheduleSteps}
+              onOpenEngineeringTeamsTab={() => setActiveMainTab('engineering_teams')}
+              requestedSubTab={calendarRequestedSubTab}
+            />
+          ) : activeMainTab === 'engineering_teams' && hasPermission(currentUser, 'page_engineering_teams') ? (
+            /* --- ENGINEERING TEAMS & MONTHLY DISPATCH CALENDAR --- */
+            <EngineeringTeamsDashboard
+              currentUser={currentUser}
+              teams={engineeringTeams}
+              quotations={quotations}
+              settings={settings}
+              canManageTeams={hasPermission(currentUser, 'feat_manage_engineering_teams')}
+              onSaveTeam={handleSaveEngineeringTeam}
+              onDeleteTeam={handleDeleteEngineeringTeam}
+              onUpdateQuotationSteps={handleUpdateQuotationScheduleSteps}
+              onUpdateSettings={syncSettings}
+              onOpenEngineeringCalendar={
+                hasPermission(currentUser, 'page_calendar')
+                  ? () => {
+                      setCalendarRequestedSubTab({ tab: 'engineering', nonce: Date.now() });
+                      setActiveMainTab('calendar');
+                    }
+                  : undefined
+              }
             />
           ) : activeMainTab === 'payments' && currentUser?.role === 'admin' ? (
             /* --- PAYMENT PROGRESS DASHBOARD (ACCOUNTANT VIEW) --- */
@@ -23980,6 +24139,18 @@ ${stagesText}${voText}
             >
               <Calendar className="w-5.5 h-5.5 text-amber-500" />
               <span className="text-[10px] mt-0.5">行事曆</span>
+            </button>
+          )}
+          {hasPermission(currentUser, 'page_engineering_teams') && (
+            <button
+              type="button"
+              onClick={() => setActiveMainTab('engineering_teams')}
+              className={`flex flex-col items-center justify-center p-2 cursor-pointer transition-all ${
+                activeMainTab === 'engineering_teams' ? 'text-amber-600 font-extrabold scale-105' : 'text-gray-400 font-medium'
+              }`}
+            >
+              <Users className="w-5.5 h-5.5 text-amber-500" />
+              <span className="text-[10px] mt-0.5">工程團隊</span>
             </button>
           )}
           {hasPermission(currentUser, 'page_contracts') && (

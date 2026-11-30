@@ -2598,6 +2598,13 @@ const APP_CHANGELOG = [
     details: [
       '精簡主頁籤導覽列名稱 (Refine Main Tab Labels)：將頂部主分頁名稱依序更新為「行事日曆」、「工程團隊」、「報價總覽」、「收款進度」、「D單進度」、「其他工具」及「營銷數據」，提升導覽列簡潔度與易讀性。'
     ]
+  },
+  {
+    version: '3.2.77',
+    date: '2026-11-30',
+    details: [
+      '縮小行動版底部導覽列字體與間距 (Compact Mobile Bottom Tab Bar Typography)：調整 Mobile View 底部功能列文字為 8.5px 單行不換行顯示，並精簡按鈕內距與圖示比例，避免 7 個頁籤並列時文字折行影響版面美觀。'
+    ]
   }
 ];
 
@@ -24135,101 +24142,101 @@ ${stagesText}${voText}
 
       {/* --- MOBILE BOTTOM TAB BAR --- */}
       {isMobile && !editingQuote && (
-        <div id="mobile-bottom-tabs" className="fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-gray-200 flex justify-around items-center py-2.5 shadow-[0_-4px_10px_rgba(0,0,0,0.06)] md:hidden">
+        <div id="mobile-bottom-tabs" className="fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-gray-200 flex justify-around items-center px-0.5 py-2 shadow-[0_-4px_10px_rgba(0,0,0,0.06)] md:hidden">
           {hasPermission(currentUser, 'page_calendar') && (
             <button
               type="button"
               onClick={() => setActiveMainTab('calendar')}
-              className={`flex flex-col items-center justify-center p-2 cursor-pointer transition-all ${
+              className={`flex-1 min-w-0 flex flex-col items-center justify-center px-0.5 py-1 cursor-pointer transition-all ${
                 activeMainTab === 'calendar' ? 'text-amber-600 font-extrabold scale-105' : 'text-gray-400 font-medium'
               }`}
             >
-              <Calendar className="w-5.5 h-5.5 text-amber-500" />
-              <span className="text-[10px] mt-0.5">行事曆</span>
+              <Calendar className="w-4.5 h-4.5 text-amber-500 shrink-0" />
+              <span className="text-[8.5px] leading-tight tracking-tighter whitespace-nowrap mt-0.5">行事曆</span>
             </button>
           )}
           {hasPermission(currentUser, 'page_engineering_teams') && (
             <button
               type="button"
               onClick={() => setActiveMainTab('engineering_teams')}
-              className={`flex flex-col items-center justify-center p-2 cursor-pointer transition-all ${
+              className={`flex-1 min-w-0 flex flex-col items-center justify-center px-0.5 py-1 cursor-pointer transition-all ${
                 activeMainTab === 'engineering_teams' ? 'text-amber-600 font-extrabold scale-105' : 'text-gray-400 font-medium'
               }`}
             >
-              <Users className="w-5.5 h-5.5 text-amber-500" />
-              <span className="text-[10px] mt-0.5">工程團隊</span>
+              <Users className="w-4.5 h-4.5 text-amber-500 shrink-0" />
+              <span className="text-[8.5px] leading-tight tracking-tighter whitespace-nowrap mt-0.5">工程團隊</span>
             </button>
           )}
           {hasPermission(currentUser, 'page_contracts') && (
             <button
               type="button"
               onClick={() => setActiveMainTab('contracts')}
-              className={`flex flex-col items-center justify-center p-2 cursor-pointer transition-all ${
+              className={`flex-1 min-w-0 flex flex-col items-center justify-center px-0.5 py-1 cursor-pointer transition-all ${
                 activeMainTab === 'contracts' ? 'text-amber-600 font-extrabold scale-105' : 'text-gray-400 font-medium'
               }`}
             >
-              <FileText className="w-5.5 h-5.5 text-amber-600" />
-              <span className="text-[10px] mt-0.5">合約報價</span>
+              <FileText className="w-4.5 h-4.5 text-amber-600 shrink-0" />
+              <span className="text-[8.5px] leading-tight tracking-tighter whitespace-nowrap mt-0.5">合約報價</span>
             </button>
           )}
           {hasPermission(currentUser, 'page_payments') && (
             <button
               type="button"
               onClick={() => setActiveMainTab('payments')}
-              className={`flex flex-col items-center justify-center p-2 cursor-pointer transition-all ${
+              className={`flex-1 min-w-0 flex flex-col items-center justify-center px-0.5 py-1 cursor-pointer transition-all ${
                 activeMainTab === 'payments' ? 'text-amber-600 font-extrabold scale-105' : 'text-gray-400 font-medium'
               }`}
             >
-              <Coins className="w-5.5 h-5.5 text-amber-500" />
-              <span className="text-[10px] mt-0.5">收款進度</span>
+              <Coins className="w-4.5 h-4.5 text-amber-500 shrink-0" />
+              <span className="text-[8.5px] leading-tight tracking-tighter whitespace-nowrap mt-0.5">收款進度</span>
             </button>
           )}
           {hasPermission(currentUser, 'page_d_orders') && (
             <button
               type="button"
               onClick={() => setActiveMainTab('d_orders')}
-              className={`flex flex-col items-center justify-center p-2 cursor-pointer transition-all ${
+              className={`flex-1 min-w-0 flex flex-col items-center justify-center px-0.5 py-1 cursor-pointer transition-all ${
                 activeMainTab === 'd_orders' ? 'text-amber-600 font-extrabold scale-105' : 'text-gray-400 font-medium'
               }`}
             >
-              <ClipboardCheck className="w-5.5 h-5.5 text-amber-500" />
-              <span className="text-[10px] mt-0.5">D單進度</span>
+              <ClipboardCheck className="w-4.5 h-4.5 text-amber-500 shrink-0" />
+              <span className="text-[8.5px] leading-tight tracking-tighter whitespace-nowrap mt-0.5">D單進度</span>
             </button>
           )}
           {hasPermission(currentUser, 'page_tools') && (
             <button
               type="button"
               onClick={() => setActiveMainTab('tools')}
-              className={`flex flex-col items-center justify-center p-2 cursor-pointer transition-all ${
+              className={`flex-1 min-w-0 flex flex-col items-center justify-center px-0.5 py-1 cursor-pointer transition-all ${
                 activeMainTab === 'tools' ? 'text-amber-600 font-extrabold scale-105' : 'text-gray-400 font-medium'
               }`}
             >
-              <Calculator className="w-5.5 h-5.5 text-amber-500" />
-              <span className="text-[10px] mt-0.5">報價工具</span>
+              <Calculator className="w-4.5 h-4.5 text-amber-500 shrink-0" />
+              <span className="text-[8.5px] leading-tight tracking-tighter whitespace-nowrap mt-0.5">報價工具</span>
             </button>
           )}
           {hasPermission(currentUser, 'page_dashboard') && (
             <button
               type="button"
               onClick={() => setActiveMainTab('dashboard')}
-              className={`hidden flex-col items-center justify-center p-2 cursor-pointer transition-all ${
+              className={`hidden flex-1 min-w-0 flex-col items-center justify-center px-0.5 py-1 cursor-pointer transition-all ${
                 activeMainTab === 'dashboard' ? 'text-amber-600 font-extrabold scale-105' : 'text-gray-400 font-medium'
               }`}
             >
-              <BarChart3 className="w-5.5 h-5.5 text-amber-500" />
-              <span className="text-[10px] mt-0.5">Dashboard</span>
+              <BarChart3 className="w-4.5 h-4.5 text-amber-500 shrink-0" />
+              <span className="text-[8.5px] leading-tight tracking-tighter whitespace-nowrap mt-0.5">Dashboard</span>
             </button>
           )}
           {hasPermission(currentUser, 'page_settings') && (
             <button
               type="button"
               onClick={() => setActiveMainTab('settings')}
-              className={`flex flex-col items-center justify-center p-2 cursor-pointer transition-all ${
+              className={`flex-1 min-w-0 flex flex-col items-center justify-center px-0.5 py-1 cursor-pointer transition-all ${
                 activeMainTab === 'settings' ? 'text-amber-600 font-extrabold scale-105' : 'text-gray-400 font-medium'
               }`}
             >
-              <Settings className="w-5.5 h-5.5 text-amber-500" />
-              <span className="text-[10px] mt-0.5">系統設定</span>
+              <Settings className="w-4.5 h-4.5 text-amber-500 shrink-0" />
+              <span className="text-[8.5px] leading-tight tracking-tighter whitespace-nowrap mt-0.5">系統設定</span>
             </button>
           )}
         </div>

@@ -138,6 +138,7 @@
         "name": { "type": "string" },
         "trade": { "type": "string" },
         "listId": { "type": "string" },
+        "listIds": { "type": "array" },
         "leaderName": { "type": "string" },
         "phone": { "type": "string" },
         "color": { "type": "string" },

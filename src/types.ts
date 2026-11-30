@@ -395,6 +395,7 @@ export interface EngineeringTeam {
   name: string;
   trade: string;
   listId?: string;
+  listIds?: string[];
   leaderName?: string;
   phone?: string;
   color: string;

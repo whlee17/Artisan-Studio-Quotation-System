@@ -2605,6 +2605,13 @@ const APP_CHANGELOG = [
     details: [
       '縮小行動版底部導覽列字體與間距 (Compact Mobile Bottom Tab Bar Typography)：調整 Mobile View 底部功能列文字為 8.5px 單行不換行顯示，並精簡按鈕內距與圖示比例，避免 7 個頁籤並列時文字折行影響版面美觀。'
     ]
+  },
+  {
+    version: '3.2.78',
+    date: '2026-11-30',
+    details: [
+      '工程團隊自訂清單支援複選歸類 (Multi-List Membership for Engineering Teams)：改以 listIds 陣列儲存團隊所屬清單，允許具備多項工程能力之師傅團隊同時加入多個自訂清單；同步更新清單管理員勾選介面、編輯團隊表單多選標籤及清單分組瀏覽篩選。'
+    ]
   }
 ];
 

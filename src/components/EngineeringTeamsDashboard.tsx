@@ -62,6 +62,23 @@ interface TeamDayAssignment {
   quote: Quotation;
 }
 
+function getTeamListIds(
+  team: EngineeringTeam,
+  validListsById?: Record<string, EngineeringTeamList>
+): string[] {
+  const ids = new Set<string>();
+  if (Array.isArray(team.listIds)) {
+    team.listIds.forEach(id => {
+      if (typeof id === 'string' && id.trim()) ids.add(id.trim());
+    });
+  }
+  if (typeof team.listId === 'string' && team.listId.trim()) {
+    ids.add(team.listId.trim());
+  }
+  const arr = Array.from(ids);
+  return validListsById ? arr.filter(id => Boolean(validListsById[id])) : arr;
+}
+
 export default function EngineeringTeamsDashboard({
   currentUser,
   teams,
@@ -94,7 +111,7 @@ export default function EngineeringTeamsDashboard({
   const [editingTeam, setEditingTeam] = useState<EngineeringTeam | null>(null);
   const [formName, setFormName] = useState<string>('');
   const [formTrade, setFormTrade] = useState<string>('綜合承建團隊');
-  const [formListId, setFormListId] = useState<string>('');
+  const [formListIds, setFormListIds] = useState<string[]>([]);
   const [formLeaderName, setFormLeaderName] = useState<string>('');
   const [formPhone, setFormPhone] = useState<string>('');
   const [formColor, setFormColor] = useState<string>(TEAM_COLOR_PRESETS[0].hex);
@@ -155,7 +172,7 @@ export default function EngineeringTeamsDashboard({
     return map;
   }, [teams]);
 
-  // Count teams per custom list & unlisted teams
+  // Count teams per custom list & unlisted teams (a team can belong to multiple lists)
   const { listCounts, unlistedTeamsCount } = useMemo(() => {
     const counts: Record<string, number> = {};
     teamLists.forEach(l => {
@@ -163,8 +180,11 @@ export default function EngineeringTeamsDashboard({
     });
     let unlisted = 0;
     teams.forEach(t => {
-      if (t.listId && teamListsById[t.listId]) {
-        counts[t.listId] = (counts[t.listId] || 0) + 1;
+      const memberListIds = getTeamListIds(t, teamListsById);
+      if (memberListIds.length > 0) {
+        memberListIds.forEach(lid => {
+          counts[lid] = (counts[lid] || 0) + 1;
+        });
       } else {
         unlisted++;
       }
@@ -314,18 +334,19 @@ export default function EngineeringTeamsDashboard({
   const filteredRosterTeams = useMemo(() => {
     return teams.filter(t => {
       if (tradeFilter !== 'all' && t.trade !== tradeFilter) return false;
+      const memberListIds = getTeamListIds(t, teamListsById);
       if (rosterListFilter === 'unassigned') {
-        if (t.listId && teamListsById[t.listId]) return false;
+        if (memberListIds.length > 0) return false;
       } else if (rosterListFilter !== 'all') {
-        if (t.listId !== rosterListFilter) return false;
+        if (!memberListIds.includes(rosterListFilter)) return false;
       }
       if (teamSearchQuery.trim()) {
         const q = teamSearchQuery.trim().toLowerCase();
-        const listName = (t.listId && teamListsById[t.listId]?.name) || '';
+        const listNames = memberListIds.map(id => teamListsById[id]?.name || '').join(' ');
         return (
           t.name.toLowerCase().includes(q) ||
           (t.trade || '').toLowerCase().includes(q) ||
-          listName.toLowerCase().includes(q) ||
+          listNames.toLowerCase().includes(q) ||
           (t.leaderName || '').toLowerCase().includes(q) ||
           (t.phone || '').toLowerCase().includes(q) ||
           (t.members || '').toLowerCase().includes(q)
@@ -360,13 +381,13 @@ export default function EngineeringTeamsDashboard({
     setEditingTeam(null);
     setFormName('');
     setFormTrade('綜合承建團隊');
-    setFormListId(
+    const initialListId =
       presetListId !== undefined
         ? presetListId
         : activeListFilter !== 'all' && activeListFilter !== 'unassigned' && teamListsById[activeListFilter]
         ? activeListFilter
-        : ''
-    );
+        : '';
+    setFormListIds(initialListId ? [initialListId] : []);
     setFormLeaderName('');
     setFormPhone('');
     setFormColor(TEAM_COLOR_PRESETS[teams.length % TEAM_COLOR_PRESETS.length].hex);
@@ -383,7 +404,7 @@ export default function EngineeringTeamsDashboard({
     setEditingTeam(team);
     setFormName(team.name);
     setFormTrade(team.trade || '綜合承建團隊');
-    setFormListId(team.listId && teamListsById[team.listId] ? team.listId : '');
+    setFormListIds(getTeamListIds(team, teamListsById));
     setFormLeaderName(team.leaderName || '');
     setFormPhone(team.phone || '');
     setFormColor(team.color || TEAM_COLOR_PRESETS[0].hex);
@@ -408,11 +429,13 @@ export default function EngineeringTeamsDashboard({
     setFormError('');
     try {
       const now = Date.now();
+      const validFormListIds = formListIds.filter(id => Boolean(teamListsById[id]));
       const teamPayload: EngineeringTeam = {
         id: editingTeam ? editingTeam.id : `team_${now}_${Math.random().toString(36).slice(2, 6)}`,
         name: trimmedName,
         trade: formTrade.trim() || '綜合承建團隊',
-        listId: formListId.trim() || undefined,
+        listId: validFormListIds[0] || undefined,
+        listIds: validFormListIds.length > 0 ? validFormListIds : undefined,
         leaderName: formLeaderName.trim(),
         phone: formPhone.trim(),
         color: formColor,
@@ -527,10 +550,20 @@ export default function EngineeringTeamsDashboard({
     const nextLists = teamLists.filter(l => l.id !== listId);
     await persistTeamLists(nextLists);
 
-    // Clear listId on member teams so they become unassigned cleanly
-    const affectedTeams = teams.filter(t => t.listId === listId);
+    // Remove only the deleted listId from affected teams, preserving other list memberships
+    const remainingListsMap: Record<string, EngineeringTeamList> = {};
+    nextLists.forEach(l => {
+      remainingListsMap[l.id] = l;
+    });
+    const affectedTeams = teams.filter(t => getTeamListIds(t, teamListsById).includes(listId));
     for (const t of affectedTeams) {
-      await onSaveTeam({ ...t, listId: undefined, updatedAt: Date.now() });
+      const nextIds = getTeamListIds(t, remainingListsMap).filter(id => id !== listId);
+      await onSaveTeam({
+        ...t,
+        listId: nextIds[0] || undefined,
+        listIds: nextIds.length > 0 ? nextIds : undefined,
+        updatedAt: Date.now()
+      });
     }
 
     if (activeListFilter === listId) setActiveListFilter('all');
@@ -543,10 +576,13 @@ export default function EngineeringTeamsDashboard({
     if (!canManageTeams) return;
     setSavingListToggleTeamId(team.id);
     try {
-      const nextListId = team.listId === listId ? undefined : listId;
+      const currentIds = getTeamListIds(team, teamListsById);
+      const exists = currentIds.includes(listId);
+      const nextIds = exists ? currentIds.filter(id => id !== listId) : [...currentIds, listId];
       await onSaveTeam({
         ...team,
-        listId: nextListId,
+        listId: nextIds[0] || undefined,
+        listIds: nextIds.length > 0 ? nextIds : undefined,
         updatedAt: Date.now()
       });
     } finally {
@@ -819,9 +855,6 @@ export default function EngineeringTeamsDashboard({
                 <h2 className="text-base sm:text-lg font-black text-slate-900">
                   工程團隊管理 & 每月派工月曆
                 </h2>
-                <p className="text-xs text-slate-500 font-medium">
-                  建立與管理工程班底，於工程日曆指派各單位工序團隊，並為每個團隊匯出專屬月度工作月曆
-                </p>
               </div>
             </div>
           </div>
@@ -1046,7 +1079,7 @@ export default function EngineeringTeamsDashboard({
                             type="button"
                             onClick={() => {
                               setActiveListFilter(list.id);
-                              const firstTeamInList = teams.find(t => t.listId === list.id);
+                              const firstTeamInList = teams.find(t => getTeamListIds(t, teamListsById).includes(list.id));
                               if (firstTeamInList) setSelectedTeamId(firstTeamInList.id);
                             }}
                             className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer border inline-flex items-center gap-1.5 ${
@@ -1072,7 +1105,7 @@ export default function EngineeringTeamsDashboard({
                           type="button"
                           onClick={() => {
                             setActiveListFilter('unassigned');
-                            const firstUnlisted = teams.find(t => !t.listId || !teamListsById[t.listId]);
+                            const firstUnlisted = teams.find(t => getTeamListIds(t, teamListsById).length === 0);
                             if (firstUnlisted) setSelectedTeamId(firstUnlisted.id);
                           }}
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer border ${
@@ -1100,16 +1133,18 @@ export default function EngineeringTeamsDashboard({
 
                   {/* Team Selector Pills (grouped by custom list when "all" & lists exist, or filtered list) */}
                   {(() => {
-                    const renderTeamPill = (team: EngineeringTeam, showListBadge: boolean) => {
+                    const renderTeamPill = (team: EngineeringTeam, showListBadge: boolean, keyPrefix: string = '') => {
                       const st = teamMonthlyStats[team.id];
                       const isSelected = effectiveSelectedTeam.id === team.id;
                       const daysCount = st?.workDaysSet.size || 0;
                       const unitsCount = st?.distinctUnitsCount || 0;
-                      const assignedList = team.listId ? teamListsById[team.listId] : undefined;
+                      const assignedLists = getTeamListIds(team, teamListsById)
+                        .map(id => teamListsById[id])
+                        .filter(Boolean);
 
                       return (
                         <button
-                          key={team.id}
+                          key={`${keyPrefix}${team.id}`}
                           type="button"
                           onClick={() => setSelectedTeamId(team.id)}
                           onDoubleClick={() => {
@@ -1132,15 +1167,17 @@ export default function EngineeringTeamsDashboard({
                           <div className="leading-tight">
                             <div className="text-xs font-extrabold flex items-center gap-1.5 flex-wrap">
                               <span>{team.name}</span>
-                              {showListBadge && assignedList && (
-                                <span
-                                  className={`text-[9.5px] px-1.5 py-0.2 rounded font-bold ${
-                                    isSelected ? 'bg-white/15 text-amber-200' : 'bg-amber-50 text-amber-800 border border-amber-200/80'
-                                  }`}
-                                >
-                                  {assignedList.name}
-                                </span>
-                              )}
+                              {showListBadge &&
+                                assignedLists.map(assignedList => (
+                                  <span
+                                    key={assignedList.id}
+                                    className={`text-[9.5px] px-1.5 py-0.2 rounded font-bold ${
+                                      isSelected ? 'bg-white/15 text-amber-200' : 'bg-amber-50 text-amber-800 border border-amber-200/80'
+                                    }`}
+                                  >
+                                    {assignedList.name}
+                                  </span>
+                                ))}
                               {!team.isActive && (
                                 <span className="text-[9px] px-1 rounded bg-slate-200 text-slate-600 font-bold">停用</span>
                               )}
@@ -1154,11 +1191,11 @@ export default function EngineeringTeamsDashboard({
                     };
 
                     if (activeListFilter === 'all' && teamLists.length > 0) {
-                      const unlisted = teams.filter(t => !t.listId || !teamListsById[t.listId]);
+                      const unlisted = teams.filter(t => getTeamListIds(t, teamListsById).length === 0);
                       return (
                         <div className="space-y-2.5">
                           {teamLists.map(list => {
-                            const groupTeams = teams.filter(t => t.listId === list.id);
+                            const groupTeams = teams.filter(t => getTeamListIds(t, teamListsById).includes(list.id));
                             if (groupTeams.length === 0) return null;
                             return (
                               <div key={list.id} className="space-y-1.5">
@@ -1182,7 +1219,7 @@ export default function EngineeringTeamsDashboard({
                                   )}
                                 </div>
                                 <div className="flex flex-wrap gap-2">
-                                  {groupTeams.map(team => renderTeamPill(team, false))}
+                                  {groupTeams.map(team => renderTeamPill(team, false, `${list.id}_`))}
                                 </div>
                               </div>
                             );
@@ -1198,7 +1235,7 @@ export default function EngineeringTeamsDashboard({
                                 </div>
                               </div>
                               <div className="flex flex-wrap gap-2">
-                                {unlisted.map(team => renderTeamPill(team, false))}
+                                {unlisted.map(team => renderTeamPill(team, false, 'unlisted_'))}
                               </div>
                             </div>
                           )}
@@ -1210,8 +1247,8 @@ export default function EngineeringTeamsDashboard({
                       activeListFilter === 'all'
                         ? teams
                         : activeListFilter === 'unassigned'
-                        ? teams.filter(t => !t.listId || !teamListsById[t.listId])
-                        : teams.filter(t => t.listId === activeListFilter);
+                        ? teams.filter(t => getTeamListIds(t, teamListsById).length === 0)
+                        : teams.filter(t => getTeamListIds(t, teamListsById).includes(activeListFilter));
 
                     if (visibleTeams.length === 0) {
                       return (
@@ -1567,7 +1604,9 @@ export default function EngineeringTeamsDashboard({
                   const unitsCount = st?.distinctUnitsCount || 0;
                   const workDays = st?.workDaysSet.size || 0;
                   const overlaps = st?.overlapDaysCount || 0;
-                  const assignedList = team.listId ? teamListsById[team.listId] : undefined;
+                  const assignedLists = getTeamListIds(team, teamListsById)
+                    .map(id => teamListsById[id])
+                    .filter(Boolean);
 
                   return (
                     <div
@@ -1595,15 +1634,18 @@ export default function EngineeringTeamsDashboard({
                               >
                                 {team.trade}
                               </span>
-                              {assignedList && (
-                                <span className="inline-flex items-center gap-1 text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200">
+                              {assignedLists.map(assignedList => (
+                                <span
+                                  key={assignedList.id}
+                                  className="inline-flex items-center gap-1 text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200"
+                                >
                                   <span
                                     className="w-1.5 h-1.5 rounded-full"
                                     style={{ backgroundColor: assignedList.color || '#d97706' }}
                                   />
                                   {assignedList.name}
                                 </span>
-                              )}
+                              ))}
                             </div>
                           </div>
 
@@ -1841,13 +1883,13 @@ export default function EngineeringTeamsDashboard({
 
                 <div className="sm:col-span-2 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <label className="font-extrabold text-slate-700 block">自訂分類清單（選填）</label>
+                    <label className="font-extrabold text-slate-700 block">自訂分類清單（可複選，選填）</label>
                     {canManageTeams && onUpdateSettings && (
                       <button
                         type="button"
                         onClick={() => {
                           setIsTeamModalOpen(false);
-                          openListManagerModal(formListId || undefined);
+                          openListManagerModal(formListIds[0] || undefined);
                         }}
                         className="text-[11px] font-bold text-amber-700 hover:underline cursor-pointer"
                       >
@@ -1855,18 +1897,46 @@ export default function EngineeringTeamsDashboard({
                       </button>
                     )}
                   </div>
-                  <select
-                    value={formListId}
-                    onChange={(e) => setFormListId(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white focus:outline-none focus:border-amber-500 font-bold text-slate-800"
-                  >
-                    <option value="">（未分類 — 不歸入任何自訂清單）</option>
-                    {teamLists.map(list => (
-                      <option key={list.id} value={list.id}>
-                        {list.name}
-                      </option>
-                    ))}
-                  </select>
+                  {teamLists.length === 0 ? (
+                    <div className="px-3 py-2 border border-dashed border-slate-200 rounded-xl text-[11px] text-slate-400">
+                      尚未建立任何自訂清單（可點擊右上角「+ 管理自訂清單」建立）
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5 p-2.5 border border-slate-200 rounded-xl bg-slate-50/60">
+                      {teamLists.map(list => {
+                        const isChecked = formListIds.includes(list.id);
+                        return (
+                          <button
+                            key={list.id}
+                            type="button"
+                            onClick={() =>
+                              setFormListIds(prev =>
+                                prev.includes(list.id) ? prev.filter(id => id !== list.id) : [...prev, list.id]
+                              )
+                            }
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                              isChecked
+                                ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
+                                : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            <span
+                              className={`w-3.5 h-3.5 rounded flex items-center justify-center border shrink-0 ${
+                                isChecked ? 'bg-white/20 border-white/60 text-white' : 'border-slate-300 bg-white'
+                              }`}
+                            >
+                              {isChecked && <Check className="w-2.5 h-2.5" />}
+                            </span>
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: isChecked ? '#ffffff' : (list.color || '#d97706') }}
+                            />
+                            <span>{list.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-1">
@@ -2225,18 +2295,24 @@ export default function EngineeringTeamsDashboard({
                       if (!targetList) return null;
                       return (
                         <>
-                          <div className="font-extrabold text-slate-700 flex items-center gap-1.5">
-                            <span
-                              className="w-2.5 h-2.5 rounded-full"
-                              style={{ backgroundColor: targetList.color || '#d97706' }}
-                            />
-                            <span>勾選歸類至「{targetList.name}」：</span>
+                          <div className="font-extrabold text-slate-700 flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5">
+                              <span
+                                className="w-2.5 h-2.5 rounded-full"
+                                style={{ backgroundColor: targetList.color || '#d97706' }}
+                              />
+                              <span>勾選歸類至「{targetList.name}」：</span>
+                            </span>
+                            <span className="text-[10.5px] font-semibold text-amber-700">支援同團隊加入複數清單</span>
                           </div>
                           <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-[300px] overflow-y-auto">
                             {teams.map(team => {
-                              const isChecked = team.listId === targetList.id;
-                              const otherList =
-                                team.listId && team.listId !== targetList.id ? teamListsById[team.listId] : undefined;
+                              const memberListIds = getTeamListIds(team, teamListsById);
+                              const isChecked = memberListIds.includes(targetList.id);
+                              const otherLists = memberListIds
+                                .filter(id => id !== targetList.id)
+                                .map(id => teamListsById[id])
+                                .filter(Boolean);
                               const isBusy = savingListToggleTeamId === team.id;
 
                               return (
@@ -2268,10 +2344,17 @@ export default function EngineeringTeamsDashboard({
                                       <div className="text-[10px] text-slate-500 truncate">{team.trade}</div>
                                     </div>
                                   </div>
-                                  {otherList && (
-                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-semibold shrink-0">
-                                      目前：{otherList.name}
-                                    </span>
+                                  {otherLists.length > 0 && (
+                                    <div className="flex flex-wrap items-center justify-end gap-1 shrink-0 max-w-[45%]">
+                                      {otherLists.map(ol => (
+                                        <span
+                                          key={ol.id}
+                                          className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold border border-slate-200/80"
+                                        >
+                                          +{ol.name}
+                                        </span>
+                                      ))}
+                                    </div>
                                   )}
                                 </button>
                               );

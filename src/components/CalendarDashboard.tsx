@@ -5,10 +5,11 @@ import {
   AlertCircle, FileText, Search, PlusCircle, Hammer, Landmark, MapPinned,
   Coffee, Sun, Sunset, Building, MoreVertical, Users, Lock, ShieldCheck,
   Bell, BellRing, BellOff, Volume2, Send, CheckCircle2, Palmtree, CheckSquare, Square,
-  Phone, Layers, Maximize2, Minimize2
+  Phone, Layers, Maximize2, Minimize2, Download
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { CalendarEvent, Quotation, UserAccount, ScheduleStep, QuoteSettings, LeaveCategory, EngineeringTeam } from '../types';
+import EngineeringCalendarExportModal from './EngineeringCalendarExportModal';
 import { 
   calculateEmployeeLeaveBalances, 
   createLieuGrantFromWorkEvent, 
@@ -376,6 +377,8 @@ export default function CalendarDashboard({
     stepIndex: number;
   } | null>(null);
   const [isSavingStepTeam, setIsSavingStepTeam] = useState<boolean>(false);
+  const [isEngExportModalOpen, setIsEngExportModalOpen] = useState<boolean>(false);
+  const [engExportSiteId, setEngExportSiteId] = useState<string>('all');
   const [engDetailProject, setEngDetailProject] = useState<{
     quote: Quotation;
     steps: Array<{
@@ -4110,8 +4113,8 @@ export default function CalendarDashboard({
         <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-4 shadow-xs text-left space-y-3">
           {/* Top Dispatch Toolbar */}
           <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 border-b border-slate-200 pb-3">
-            {/* Title & Unboxed Inline Summary */}
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            {/* Title & Unboxed Inline Summary + Export Calendar Button */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
               <h3 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-1.5 whitespace-nowrap">
                 <Hammer className="w-4 h-4 text-amber-600 shrink-0" />
                 <span>工程進度橫向月曆</span>
@@ -4127,6 +4130,18 @@ export default function CalendarDashboard({
                   </>
                 )}
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEngExportSiteId('all');
+                  setIsEngExportModalOpen(true);
+                }}
+                className="px-2.5 py-1 text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white rounded-lg inline-flex items-center gap-1.5 shadow-3xs transition-colors cursor-pointer whitespace-nowrap active:scale-95"
+                title="匯出顯示工程日期及工程團隊之月曆（可選全部或單一單位）"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>匯出日曆</span>
+              </button>
             </div>
 
             {/* Controls Cluster: Month Navigation + Scope Filter + Density Toggle + Search */}
@@ -5553,14 +5568,28 @@ export default function CalendarDashboard({
                     <span>{activeDetailProj.quote.address || '未填寫地址'}</span>
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setEngDetailProject(null)}
-                  className="p-1 text-slate-400 hover:text-white rounded cursor-pointer shrink-0"
-                  title="關閉"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEngExportSiteId(activeDetailProj.quote.id);
+                      setIsEngExportModalOpen(true);
+                    }}
+                    className="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    title="匯出此單一單位之工程項目及工程團隊日曆"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>匯出此單位日曆</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEngDetailProject(null)}
+                    className="p-1 text-slate-400 hover:text-white rounded cursor-pointer shrink-0"
+                    title="關閉"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
               <div className="p-4 overflow-y-auto space-y-3">
@@ -7112,6 +7141,21 @@ export default function CalendarDashboard({
           </div>
         </div>
       )}
+
+      {/* Engineering Calendar Export Modal (工程日期及工程團隊日曆匯出) */}
+      <EngineeringCalendarExportModal
+        isOpen={isEngExportModalOpen}
+        onClose={() => setIsEngExportModalOpen(false)}
+        initialYear={currentYear}
+        initialMonth={currentMonth + 1}
+        initialTeamFilter={engTeamFilter}
+        initialSiteId={engExportSiteId}
+        engProjectTimelines={engProjectTimelines}
+        engineeringTeams={engineeringTeams}
+        teamsById={teamsById}
+        getEngDayOffReason={getEngDayOffReason}
+        settings={settings}
+      />
 
     </div>
   );

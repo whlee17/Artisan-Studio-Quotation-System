@@ -2612,6 +2612,27 @@ const APP_CHANGELOG = [
     details: [
       '工程團隊自訂清單支援複選歸類 (Multi-List Membership for Engineering Teams)：改以 listIds 陣列儲存團隊所屬清單，允許具備多項工程能力之師傅團隊同時加入多個自訂清單；同步更新清單管理員勾選介面、編輯團隊表單多選標籤及清單分組瀏覽篩選。'
     ]
+  },
+  {
+    version: '3.2.79',
+    date: '2026-11-30',
+    details: [
+      '工程日曆新增「匯出日曆」功能 (Export Engineering Dates & Teams Calendar)：於「工程進度橫向月曆」標題列新增「匯出日曆」按鈕，支援以「標準 7 欄月曆」及「橫向排期矩陣」雙模式即時預覽全月工程施工日期、單位地點與負責工程團隊，並可依團隊篩選及附帶派工明細表，一鍵匯出為列印／PDF、高清 PNG 圖片、獨立 HTML 網頁或 Excel (.xlsx) 檔案。'
+    ]
+  },
+  {
+    version: '3.2.80',
+    date: '2026-11-30',
+    details: [
+      '新增「單一單位工程項目及工程團隊日曆」匯出模式 (Single-Unit Engineering & Team Calendar Export)：匯出視窗新增單位篩選選單，並於工地明細彈窗右上角新增「匯出此單位日曆」一鍵按鈕；選定單一單位後可切換「全工期全部月份」連續月曆或單月檢視，於標準月曆及工序橫向矩陣中專注顯示該單位各項工程與負責團隊，並附帶完整工序團隊總表。'
+    ]
+  },
+  {
+    version: '3.2.81',
+    date: '2026-11-30',
+    details: [
+      '移除工程日曆匯出介面之人頭圖示表情符號 (Remove Worker Head Emoji in Engineering Calendar Export)：移除匯出月曆格團隊標籤及團隊篩選選單中之人物頭像 Emoji（👷），使匯出月曆與單一單位日曆版面更簡潔專業。'
+    ]
   }
 ];
 

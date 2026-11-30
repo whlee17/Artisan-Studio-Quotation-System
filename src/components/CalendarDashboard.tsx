@@ -365,10 +365,10 @@ export default function CalendarDashboard({
       endDate: string;
       days: number;
       isParallel: boolean;
-      isOverdue: boolean;
       isCurrent: boolean;
       isDone: boolean;
       stepIndex: number;
+      laneIndex: number;
     }>;
     projectStartDate: string;
     projectEndDate: string;
@@ -1974,10 +1974,10 @@ export default function CalendarDashboard({
     endDate: string;
     days: number;
     isParallel: boolean;
-    isOverdue: boolean;
     isCurrent: boolean;
     isDone: boolean;
     stepIndex: number;
+    laneIndex: number;
   };
 
   // Resolve full chronological & parallel schedule per project (skipping weekends, HK holidays & CNY 2/4-2/15)
@@ -2022,10 +2022,6 @@ export default function CalendarDashboard({
       let lastSeqEnd = new Date(baseDate);
       const steps: ResolvedEngStep[] = [];
       const rawSteps = quote.scheduleSteps || [];
-
-      const isFullyPaid = quote.paymentStages && quote.paymentStages.length > 0
-        ? quote.paymentStages.every(stage => stage.isPaid)
-        : false;
 
       rawSteps.forEach((step, stepIndex) => {
         const daysNeeded = Math.max(1, step.days || 1);
@@ -2073,11 +2069,6 @@ export default function CalendarDashboard({
           }
         }
 
-        const isCurrentStagePaid = quote.paymentStages && quote.paymentStages[stepIndex]
-          ? quote.paymentStages[stepIndex].isPaid
-          : false;
-        const isPaid = isCurrentStagePaid || isFullyPaid;
-        const isOverdue = endStr < todayStr && quote.status !== 'completed' && !isPaid;
         const isCurrent = todayStr >= startStr && todayStr <= endStr && !getEngDayOffReason(todayStr).isNonWorking;
         const isDone = endStr < todayStr;
 
@@ -2091,11 +2082,29 @@ export default function CalendarDashboard({
           endDate: endStr,
           days: daysNeeded,
           isParallel,
-          isOverdue,
           isCurrent,
           isDone,
-          stepIndex
+          stepIndex,
+          laneIndex: 0
         });
+      });
+
+      // Assign stable horizontal lane index per project so parallel/overlapping bars never jump vertically across days
+      const laneEndDates: string[] = [];
+      const stepsForLanes = [...steps].sort((a, b) => {
+        const cmp = a.startDate.localeCompare(b.startDate);
+        if (cmp !== 0) return cmp;
+        return b.endDate.localeCompare(a.endDate);
+      });
+      stepsForLanes.forEach(st => {
+        let assignedLane = laneEndDates.findIndex(endDt => endDt < st.startDate);
+        if (assignedLane === -1) {
+          assignedLane = laneEndDates.length;
+          laneEndDates.push(st.endDate);
+        } else {
+          laneEndDates[assignedLane] = st.endDate;
+        }
+        st.laneIndex = assignedLane;
       });
 
       const projectStartDate = steps.length > 0
@@ -2107,7 +2116,10 @@ export default function CalendarDashboard({
 
       const activeTodaySteps = steps.filter(s => todayStr >= s.startDate && todayStr <= s.endDate);
       const isActiveToday = activeTodaySteps.length > 0 && !getEngDayOffReason(todayStr).isNonWorking;
-      const hasOverdue = steps.some(s => s.isOverdue);
+      const doneStepsCount = steps.filter(s => s.isDone).length;
+      const totalStepsCount = steps.length;
+      const isAllDone = totalStepsCount > 0 && doneStepsCount === totalStepsCount;
+      const progressPercent = totalStepsCount > 0 ? Math.round((doneStepsCount / totalStepsCount) * 100) : 0;
 
       return {
         quote,
@@ -2116,7 +2128,10 @@ export default function CalendarDashboard({
         projectEndDate,
         activeTodaySteps,
         isActiveToday,
-        hasOverdue
+        doneStepsCount,
+        totalStepsCount,
+        isAllDone,
+        progressPercent
       };
     });
   }, [projectsWithSchedules, getEngDayOffReason]);
@@ -2202,7 +2217,7 @@ export default function CalendarDashboard({
 
     return [...filtered].sort((a, b) => {
       if (a.isActiveToday !== b.isActiveToday) return a.isActiveToday ? -1 : 1;
-      if (a.hasOverdue !== b.hasOverdue) return a.hasOverdue ? -1 : 1;
+      if (a.isAllDone !== b.isAllDone) return a.isAllDone ? 1 : -1;
       return a.projectStartDate.localeCompare(b.projectStartDate);
     });
   }, [engProjectTimelines, engScopeFilter, currentYear, currentMonth]);
@@ -2212,19 +2227,19 @@ export default function CalendarDashboard({
     const monthStartStr = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-01`;
     const monthEndStr = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(daysCount).padStart(2, '0')}`;
 
-    const monthProjectsCount = engProjectTimelines.filter(p =>
+    const monthProjects = engProjectTimelines.filter(p =>
       p.steps.some(s => s.startDate <= monthEndStr && s.endDate >= monthStartStr)
-    ).length;
-    const todayActiveCount = engProjectTimelines.filter(p => p.isActiveToday).length;
-    const overdueStepsCount = engProjectTimelines.reduce(
-      (sum, p) => sum + p.steps.filter(s => s.isOverdue).length,
-      0
     );
+    const monthProjectsCount = monthProjects.length;
+    const todayActiveCount = engProjectTimelines.filter(p => p.isActiveToday).length;
+    const monthTotalSteps = monthProjects.reduce((sum, p) => sum + p.totalStepsCount, 0);
+    const monthDoneSteps = monthProjects.reduce((sum, p) => sum + p.doneStepsCount, 0);
 
     return {
       monthProjectsCount,
       todayActiveCount,
-      overdueStepsCount,
+      monthTotalSteps,
+      monthDoneSteps,
       totalCount: engProjectTimelines.length
     };
   }, [engProjectTimelines, currentYear, currentMonth]);
@@ -4027,10 +4042,10 @@ export default function CalendarDashboard({
                 <span>本月工地 <strong className="text-slate-800">{engSummaryStats.monthProjectsCount}</strong> 處</span>
                 <span aria-hidden="true">·</span>
                 <span>今日施工 <strong className="text-amber-700">{engSummaryStats.todayActiveCount}</strong> 處</span>
-                {engSummaryStats.overdueStepsCount > 0 && (
+                {engSummaryStats.monthTotalSteps > 0 && (
                   <>
                     <span aria-hidden="true">·</span>
-                    <span className="text-rose-600 font-semibold">逾期工序 {engSummaryStats.overdueStepsCount} 項</span>
+                    <span>工序進度 <strong className="text-emerald-700">{engSummaryStats.monthDoneSteps}/{engSummaryStats.monthTotalSteps}</strong> 項</span>
                   </>
                 )}
               </div>
@@ -4190,21 +4205,21 @@ export default function CalendarDashboard({
               <div className="overflow-x-auto max-h-[72vh] overflow-y-auto relative">
                 <table
                   className={`w-full border-collapse text-left ${
-                    engDensityMode === 'fit' ? 'min-w-[980px] table-fixed' : 'min-w-max table-fixed'
+                    engDensityMode === 'fit' ? 'min-w-[1040px] table-fixed' : 'min-w-max table-fixed'
                   }`}
                 >
                   <colgroup>
                     <col
                       className={
                         engDensityMode === 'fit'
-                          ? 'w-[185px] sm:w-[225px]'
+                          ? 'w-[170px] sm:w-[195px]'
                           : 'w-[200px] sm:w-[240px]'
                       }
                     />
                     {engMonthDays.map(day => (
                       <col
                         key={day.dateStr}
-                        className={engDensityMode === 'fit' ? 'w-[28px] sm:w-auto' : 'w-[68px]'}
+                        className={engDensityMode === 'fit' ? 'w-[29px] sm:w-auto' : 'w-[68px]'}
                       />
                     ))}
                   </colgroup>
@@ -4308,10 +4323,16 @@ export default function CalendarDashboard({
                   {/* Body Rows: First Column = Order No. & Address, Date Columns = Active Steps */}
                   <tbody className="divide-y divide-slate-200">
                     {visibleEngProjects.map(proj => {
-                      const { quote, steps, isActiveToday, hasOverdue } = proj;
+                      const { quote, steps, isActiveToday, doneStepsCount, totalStepsCount, isAllDone, progressPercent } = proj;
                       const displayOrderNo = quote.internalNumber
                         ? quote.internalNumber
                         : quote.id;
+                      const monthStartStr = engMonthDays[0]?.dateStr || '';
+                      const monthEndStr = engMonthDays[engMonthDays.length - 1]?.dateStr || '';
+                      const visibleMonthSteps = steps.filter(s => s.startDate <= monthEndStr && s.endDate >= monthStartStr);
+                      const rowLaneCount = visibleMonthSteps.length > 0
+                        ? Math.max(...visibleMonthSteps.map(s => s.laneIndex)) + 1
+                        : 1;
 
                       return (
                         <tr
@@ -4325,7 +4346,7 @@ export default function CalendarDashboard({
                           {/* First Sticky Column: Order Number & Site Address */}
                           <td
                             onClick={() => setEngDetailProject(proj)}
-                            title={`${displayOrderNo} | ${quote.customerName} | ${quote.address}`}
+                            title={`${displayOrderNo} | ${quote.customerName} | 工程進度 ${doneStepsCount}/${totalStepsCount} (${progressPercent}%) | ${quote.address}`}
                             className={`sticky left-0 z-20 border-r border-slate-200 px-2.5 py-2 align-middle cursor-pointer transition-colors ${
                               isActiveToday
                                 ? 'bg-amber-50/95 group-hover:bg-amber-100/70'
@@ -4345,15 +4366,25 @@ export default function CalendarDashboard({
                                   )}
                                 </div>
                                 <span
-                                  className={`text-[10px] font-bold shrink-0 ${
-                                    hasOverdue
-                                      ? 'text-rose-600'
+                                  className={`text-[10px] font-bold font-mono tabular-nums shrink-0 ${
+                                    isAllDone
+                                      ? 'text-emerald-700'
                                       : isActiveToday
                                       ? 'text-amber-700'
-                                      : 'text-slate-400'
+                                      : doneStepsCount > 0
+                                      ? 'text-sky-700'
+                                      : 'text-slate-500'
                                   }`}
                                 >
-                                  {hasOverdue ? '逾期' : isActiveToday ? '今日開工' : quote.customerName}
+                                  {totalStepsCount > 0
+                                    ? isAllDone
+                                      ? `已完工 ${doneStepsCount}/${totalStepsCount}`
+                                      : isActiveToday
+                                      ? `施工中 ${doneStepsCount}/${totalStepsCount}`
+                                      : doneStepsCount > 0
+                                      ? `進度 ${doneStepsCount}/${totalStepsCount}`
+                                      : `待施工 0/${totalStepsCount}`
+                                    : quote.customerName}
                                 </span>
                               </div>
 
@@ -4383,7 +4414,9 @@ export default function CalendarDashboard({
                                   setSelectedDateStr(day.dateStr);
                                   handleOpenMobilePopUp(day.dateStr);
                                 }}
-                                className={`border-r border-slate-100 last:border-r-0 p-0.5 align-middle relative cursor-pointer transition-colors ${
+                                className={`border-r border-slate-100 last:border-r-0 px-0 py-1 ${
+                                  rowLaneCount > 1 ? 'align-top' : 'align-middle'
+                                } relative cursor-pointer transition-colors ${
                                   day.isToday
                                     ? 'bg-amber-50/60'
                                     : isSelected
@@ -4395,7 +4428,12 @@ export default function CalendarDashboard({
                               >
                                 {activeStepsOnDay.length > 0 && (
                                   <div className="flex flex-col gap-0.5 w-full">
-                                    {activeStepsOnDay.map(step => {
+                                    {Array.from({ length: rowLaneCount }).map((_, laneIdx) => {
+                                      const step = activeStepsOnDay.find(s => s.laneIndex === laneIdx);
+                                      if (!step) {
+                                        return <div key={`empty-lane-${laneIdx}`} className="h-5 sm:h-6" />;
+                                      }
+
                                       const stepColor = getGanttStepColor(step.stepIndex);
                                       const prevDay = dayIdx > 0 ? engMonthDays[dayIdx - 1] : null;
                                       const prevActive = Boolean(
@@ -4415,9 +4453,9 @@ export default function CalendarDashboard({
                                       const isSegmentStart = !prevActive;
                                       const isSegmentEnd = !nextActive;
 
-                                      // Calculate how many consecutive working days in this visual run (for fit mode spanning label)
+                                      // Calculate how many consecutive working days in this visual run (for both fit & expanded modes)
                                       let spanLen = 1;
-                                      if (isSegmentStart && engDensityMode === 'fit') {
+                                      if (isSegmentStart) {
                                         for (let k = dayIdx + 1; k < engMonthDays.length; k++) {
                                           const kd = engMonthDays[k];
                                           if (
@@ -4441,29 +4479,51 @@ export default function CalendarDashboard({
                                           ? 'rounded-r-sm'
                                           : '';
 
+                                      const currentRingClass = step.isCurrent
+                                        ? `border-y border-amber-600 ${isSegmentStart ? 'border-l' : ''} ${isSegmentEnd ? 'border-r' : ''}`
+                                        : '';
+
+                                      const segmentStyle: React.CSSProperties =
+                                        isSegmentStart && isSegmentEnd
+                                          ? { marginLeft: '2px', width: 'calc(100% - 4px)' }
+                                          : isSegmentStart
+                                          ? { marginLeft: '2px', width: 'calc(100% - 1px)' }
+                                          : isSegmentEnd
+                                          ? { marginLeft: '-2px', width: 'calc(100%)' }
+                                          : { marginLeft: '-2px', width: 'calc(100% + 3px)' };
+
+                                      const showCheck = step.isDone && (engDensityMode === 'expanded' ? spanLen >= 2 : spanLen >= 3);
+                                      const showDays = engDensityMode === 'expanded' ? spanLen >= 2 : spanLen >= 4;
+                                      const barLabel = `${showCheck ? '✓ ' : ''}${step.stepName}${showDays ? ` (${step.days}天)` : ''}`;
+
                                       return (
                                         <div
                                           key={`${step.stepIndex}-${step.stepName}`}
-                                          title={`${displayOrderNo} (${quote.address})\n工序 ${step.stepIndex + 1}: ${step.stepName} (${step.days}天)\n區間: ${step.startDate} ~ ${step.endDate}${step.isOverdue ? ' [逾期]' : ''}`}
-                                          className={`relative h-5 sm:h-6 flex items-center text-[10px] font-bold leading-none select-none ${stepColor.bg} ${roundingClass} ${
-                                            step.isOverdue ? 'ring-1 ring-inset ring-rose-600' : ''
-                                          }`}
+                                          title={`${displayOrderNo} (${quote.address})\n工序 ${step.stepIndex + 1}: ${step.stepName} (${step.days}天)\n區間: ${step.startDate} ~ ${step.endDate} [${step.isCurrent ? '進行中' : step.isDone ? '已完成' : '待施工'}]`}
+                                          style={segmentStyle}
+                                          className={`relative h-5 sm:h-6 flex items-center font-bold leading-none select-none ${stepColor.bg} ${roundingClass} ${currentRingClass}`}
                                         >
-                                          {engDensityMode === 'expanded' ? (
-                                            <span className="px-1 truncate w-full text-center">
-                                              {step.stepName}
-                                            </span>
-                                          ) : (
-                                            isSegmentStart && (
+                                          {isSegmentStart && (
+                                            <div
+                                              className={`absolute inset-y-0 left-0 flex items-center pointer-events-none z-10 overflow-hidden ${
+                                                spanLen === 1 ? 'px-0.5' : 'px-1'
+                                              }`}
+                                              style={{
+                                                width: spanLen === 1 ? '100%' : `calc(${spanLen * 100}% + ${spanLen - 4}px)`
+                                              }}
+                                            >
                                               <span
-                                                className="px-1 whitespace-nowrap overflow-hidden text-ellipsis pointer-events-none z-10 block"
-                                                style={{
-                                                  width: `calc(${spanLen * 100}% - 2px)`
-                                                }}
+                                                className={`block w-full whitespace-nowrap overflow-hidden leading-none ${
+                                                  spanLen >= 3 || engDensityMode === 'expanded' ? 'text-ellipsis' : ''
+                                                } ${
+                                                  spanLen === 1 && engDensityMode === 'fit'
+                                                    ? 'text-[9.5px] tracking-tighter text-center'
+                                                    : 'text-[10px]'
+                                                }`}
                                               >
-                                                {step.stepName}
+                                                {barLabel}
                                               </span>
-                                            )
+                                            </div>
                                           )}
                                         </div>
                                       );
@@ -4529,8 +4589,8 @@ export default function CalendarDashboard({
                 公眾假期 / 新年休息 (2/4–2/15)
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-xs bg-white border-2 border-rose-600 inline-block" />
-                逾期工序
+                <span className="w-3 h-3 rounded-xs bg-white border-2 border-amber-600 inline-block" />
+                進行中工序
               </span>
             </div>
             <span className="text-slate-400">
@@ -5376,7 +5436,7 @@ export default function CalendarDashboard({
                   )}
                 </div>
                 <span className="font-mono tabular-nums text-slate-500">
-                  共 {engDetailProject.steps.length} 項工序
+                  進度 {engDetailProject.steps.filter(s => s.isDone).length} / {engDetailProject.steps.length} 項工序
                 </span>
               </div>
 
@@ -5411,9 +5471,7 @@ export default function CalendarDashboard({
                         </div>
                       </div>
                       <div className="shrink-0 text-right text-[11px] font-bold">
-                        {step.isOverdue ? (
-                          <span className="text-rose-600">逾期</span>
-                        ) : step.isCurrent ? (
+                        {step.isCurrent ? (
                           <span className="text-amber-700">進行中</span>
                         ) : step.isDone ? (
                           <span className="text-emerald-700">已完成</span>

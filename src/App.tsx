@@ -2534,6 +2534,27 @@ const APP_CHANGELOG = [
     details: [
       '移除行事曆頁面左右滑動切換分頁手勢 (Remove Calendar Tab Swipe Gesture)：取消公司行事曆、員工輪班表及工程日曆之左右滑動切換 subTab 功能，避免與「工程日曆」橫向捲動操作產生衝突。'
     ]
+  },
+  {
+    version: '3.2.69',
+    date: '2026-11-29',
+    details: [
+      '工程進度橫向月曆解除收款期數連動 (Decouple Engineering Progress from Payment Stages)：移除工程進度對 paymentStages 收款狀態之判斷與「逾期」標示，改為純粹顯示工程工序進展（如：待施工、施工中、進度完成項數比例及已完工狀態）。'
+    ]
+  },
+  {
+    version: '3.2.70',
+    date: '2026-11-29',
+    details: [
+      '優化工程日曆相同工序連續色條合併與文字跨格顯示 (Continuous Merged Step Bars)：移除相鄰工作日格間距並打通連接成單一連續橫條，同時修正彈性容器壓縮限制與堆疊層級，於一頁總覽及每日展開模式皆可跨多格完整顯示更多工序名稱與天數。'
+    ]
+  },
+  {
+    version: '3.2.71',
+    date: '2026-11-29',
+    details: [
+      '修復並行工序斷層與窄欄文字截斷問題 (Stable Parallel Lanes & Full Bar Labels)：為各工地工序固定水平軌道 (laneIndex)，避免並行工序導致橫條上下錯位斷裂；同步改用單一純文字標籤與精簡窄格內距，解決短工期橫條僅顯示「...」或「✓ ...」之問題，並強化跨格無縫銜接。'
+    ]
   }
 ];
 

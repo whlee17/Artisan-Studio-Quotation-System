@@ -2640,6 +2640,13 @@ const APP_CHANGELOG = [
     details: [
       '工地明細派工下拉選單支援按分類群組選擇 (Categorized Engineering Team Select Dropdown)：於工程日曆工地明細彈窗之工序指派團隊下拉選單中，改以自訂分類清單（若未設定自訂清單則自動依專業工種）分組顯示團隊選項，並支援跨複數清單團隊於所屬分類中同步選取。'
     ]
+  },
+  {
+    version: '3.2.83',
+    date: '2026-11-30',
+    details: [
+      '單一工序支援新增「＋」指派複數工程隊伍同時施工 (Simultaneous Multi-Team Assignment per Step)：於工地明細彈窗派工選單旁新增「＋」按鈕，支援同一工序加入兩個或以上工程團隊同時施工並自由增減隊伍；同步支援於行事日曆橫向矩陣、色條快速複選視窗、手機端日曆及匯出日曆完整顯示多隊伍標籤與派工統計。'
+    ]
   }
 ];
 
@@ -3920,7 +3927,9 @@ export const getComparableQuoteSnapshot = (quote: Quotation | null | undefined):
           isParallel: !!st.isParallel,
           customStartDate: st.customStartDate || '',
           teamId: st.teamId || '',
-          teamName: st.teamName || ''
+          teamName: st.teamName || '',
+          teamIds: Array.isArray(st.teamIds) ? st.teamIds : [],
+          teamNames: Array.isArray(st.teamNames) ? st.teamNames : []
         }))
       : [],
     checklist: Array.isArray(migrated.checklist)

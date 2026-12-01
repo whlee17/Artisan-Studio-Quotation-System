@@ -55,8 +55,10 @@ export interface ScheduleStep {
   endDate?: string;
   isParallel?: boolean; // 是否與上一工序同時進行 / 並行施工
   customStartDate?: string; // 用戶自訂之開始日期
-  teamId?: string; // 指派負責之工程團隊 ID
+  teamId?: string; // 指派負責之工程團隊 ID（相容主團隊）
   teamName?: string; // 指派團隊名稱備份
+  teamIds?: string[]; // 指派負責之複數工程團隊 ID（支援兩隊或以上同時施工）
+  teamNames?: string[]; // 指派複數團隊名稱備份
 }
 
 export interface DiscountEntry {

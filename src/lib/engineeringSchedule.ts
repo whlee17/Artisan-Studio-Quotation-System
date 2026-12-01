@@ -1,4 +1,4 @@
-import { Quotation, ScheduleStep } from '../types';
+import { EngineeringTeam, Quotation, ScheduleStep } from '../types';
 import { getTodayDateString } from './calendarNotifications';
 
 export interface EngDayOffReason {
@@ -27,7 +27,65 @@ export interface ResolvedEngStep {
   laneIndex: number;
   teamId?: string;
   teamName?: string;
+  teamIds?: string[];
+  teamNames?: string[];
 }
+
+export const getStepAssignedTeamIds = (step: { teamId?: string; teamIds?: string[] }): string[] => {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(step.teamIds)) {
+    step.teamIds.forEach(id => {
+      if (typeof id === 'string' && id.trim() && !seen.has(id.trim())) {
+        seen.add(id.trim());
+        ids.push(id.trim());
+      }
+    });
+  }
+  if (typeof step.teamId === 'string' && step.teamId.trim() && !seen.has(step.teamId.trim())) {
+    seen.add(step.teamId.trim());
+    ids.push(step.teamId.trim());
+  }
+  return ids;
+};
+
+export interface ResolvedStepTeamInfo {
+  id?: string;
+  name: string;
+  team?: EngineeringTeam;
+  color: string;
+}
+
+export const resolveStepAssignedTeams = (
+  step: { teamId?: string; teamName?: string; teamIds?: string[]; teamNames?: string[] },
+  teamsById: Record<string, EngineeringTeam>
+): ResolvedStepTeamInfo[] => {
+  const ids = getStepAssignedTeamIds(step);
+  if (ids.length > 0) {
+    return ids.map((id, idx) => {
+      const team = teamsById[id];
+      const fallbackName =
+        (Array.isArray(step.teamNames) ? step.teamNames[idx] : undefined) ||
+        (idx === 0 ? step.teamName : undefined) ||
+        id;
+      return {
+        id,
+        name: team?.name || fallbackName,
+        team,
+        color: team?.color || '#475569'
+      };
+    });
+  }
+  if (Array.isArray(step.teamNames) && step.teamNames.length > 0) {
+    return step.teamNames
+      .filter((n): n is string => Boolean(n && n.trim()))
+      .map(name => ({ name: name.trim(), color: '#475569' }));
+  }
+  if (step.teamName && step.teamName.trim()) {
+    return [{ name: step.teamName.trim(), color: '#475569' }];
+  }
+  return [];
+};
 
 export interface ResolvedEngProjectTimeline {
   quote: Quotation;
@@ -206,8 +264,10 @@ export const resolveQuotationEngineeringTimeline = (
       isDone,
       stepIndex,
       laneIndex: 0,
-      teamId: step.teamId || undefined,
-      teamName: step.teamName || undefined
+      teamId: step.teamIds?.[0] || step.teamId || undefined,
+      teamName: step.teamNames?.[0] || step.teamName || undefined,
+      teamIds: getStepAssignedTeamIds(step).length > 0 ? getStepAssignedTeamIds(step) : undefined,
+      teamNames: Array.isArray(step.teamNames) && step.teamNames.length > 0 ? step.teamNames : undefined
     });
   });
 

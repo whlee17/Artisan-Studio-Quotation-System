@@ -16,6 +16,11 @@ import {
   X
 } from 'lucide-react';
 import { EngineeringTeam, Quotation, QuoteSettings } from '../types';
+import {
+  getStepAssignedTeamIds,
+  resolveStepAssignedTeams,
+  ResolvedStepTeamInfo
+} from '../lib/engineeringSchedule';
 
 export interface ExportEngStep {
   quoteId: string;
@@ -33,6 +38,8 @@ export interface ExportEngStep {
   laneIndex: number;
   teamId?: string;
   teamName?: string;
+  teamIds?: string[];
+  teamNames?: string[];
 }
 
 export interface ExportEngProjectTimeline {
@@ -283,10 +290,12 @@ export default function EngineeringCalendarExportModal({
   const rangeEndStr = activeMonthsList[activeMonthsList.length - 1]?.monthEndStr || `${targetYear}-${monthPadded}-31`;
 
   const stepMatchesTeamFilter = (step: ExportEngStep) => {
+    const ids = getStepAssignedTeamIds(step);
+    const hasAny = ids.length > 0 || Boolean(step.teamName) || Boolean(step.teamNames?.length);
     if (teamFilter === 'all') return true;
-    if (teamFilter === 'assigned_only') return Boolean(step.teamId || step.teamName);
-    if (teamFilter === 'unassigned') return !step.teamId && !step.teamName;
-    return step.teamId === teamFilter;
+    if (teamFilter === 'assigned_only') return hasAny;
+    if (teamFilter === 'unassigned') return !hasAny;
+    return ids.includes(teamFilter);
   };
 
   // Projects & steps overlapping the active range and matching site + team filters
@@ -318,6 +327,7 @@ export default function EngineeringCalendarExportModal({
         quote: Quotation;
         step: ExportEngStep;
         team?: EngineeringTeam;
+        teamsList: ResolvedStepTeamInfo[];
         resolvedTeamName: string;
         teamColor: string;
       }>
@@ -332,20 +342,22 @@ export default function EngineeringCalendarExportModal({
         quote: Quotation;
         step: ExportEngStep;
         team?: EngineeringTeam;
+        teamsList: ResolvedStepTeamInfo[];
         resolvedTeamName: string;
         teamColor: string;
       }> = [];
       filteredRangeProjects.forEach(proj => {
         proj.steps.forEach(step => {
           if (dayObj.dateStr >= step.startDate && dayObj.dateStr <= step.endDate) {
-            const team = step.teamId ? teamsById[step.teamId] : undefined;
-            const resolvedTeamName = team?.name || step.teamName || '';
+            const teamsList = resolveStepAssignedTeams(step, teamsById);
+            const firstTeam = teamsList[0];
             items.push({
               quote: proj.quote,
               step,
-              team,
-              resolvedTeamName,
-              teamColor: team?.color || '#64748b'
+              team: firstTeam?.team,
+              teamsList,
+              resolvedTeamName: teamsList.map(t => t.name).join('、'),
+              teamColor: firstTeam?.color || '#64748b'
             });
           }
         });
@@ -380,34 +392,54 @@ export default function EngineeringCalendarExportModal({
 
     filteredRangeProjects.forEach(proj => {
       proj.steps.forEach(step => {
-        const team = step.teamId ? teamsById[step.teamId] : undefined;
-        const resolvedName = team?.name || step.teamName || '未指派工程團隊';
-        const key = team?.id || (step.teamName ? `named:${step.teamName}` : '__unassigned__');
-        if (!groupsMap[key]) {
-          groupsMap[key] = {
-            key,
-            team,
-            teamName: resolvedName,
-            teamColor: team?.color || '#94a3b8',
-            trade: team?.trade || (key === '__unassigned__' ? '待安排' : ''),
-            leaderPhone: [team?.leaderName, team?.phone].filter(Boolean).join(' · '),
-            workDaysSet: new Set<string>(),
-            entries: []
-          };
-        }
+        const resolvedTeams = resolveStepAssignedTeams(step, teamsById);
+        const targets: Array<{
+          key: string;
+          team?: EngineeringTeam;
+          teamName: string;
+          teamColor: string;
+        }> =
+          resolvedTeams.length > 0
+            ? resolvedTeams.map(rt => ({
+                key: rt.id || `named:${rt.name}`,
+                team: rt.team,
+                teamName: rt.name,
+                teamColor: rt.color
+              }))
+            : [
+                {
+                  key: '__unassigned__',
+                  team: undefined,
+                  teamName: '未指派工程團隊',
+                  teamColor: '#94a3b8'
+                }
+              ];
 
         const activeDates = allRangeDays
           .filter(d => !d.offReason.isNonWorking && d.dateStr >= step.startDate && d.dateStr <= step.endDate)
           .map(d => d.dateStr);
 
-        activeDates.forEach(ds => groupsMap[key].workDaysSet.add(ds));
-
-        groupsMap[key].entries.push({
-          quote: proj.quote,
-          step,
-          rangeWorkDays: activeDates.length,
-          rangeFirstDate: activeDates[0] || step.startDate,
-          rangeLastDate: activeDates[activeDates.length - 1] || step.endDate
+        targets.forEach(target => {
+          if (!groupsMap[target.key]) {
+            groupsMap[target.key] = {
+              key: target.key,
+              team: target.team,
+              teamName: target.teamName,
+              teamColor: target.teamColor,
+              trade: target.team?.trade || (target.key === '__unassigned__' ? '待安排' : ''),
+              leaderPhone: [target.team?.leaderName, target.team?.phone].filter(Boolean).join(' · '),
+              workDaysSet: new Set<string>(),
+              entries: []
+            };
+          }
+          activeDates.forEach(ds => groupsMap[target.key].workDaysSet.add(ds));
+          groupsMap[target.key].entries.push({
+            quote: proj.quote,
+            step,
+            rangeWorkDays: activeDates.length,
+            rangeFirstDate: activeDates[0] || step.startDate,
+            rangeLastDate: activeDates[activeDates.length - 1] || step.endDate
+          });
         });
       });
     });
@@ -695,7 +727,11 @@ export default function EngineeringCalendarExportModal({
             工地地址: item.quote.address || item.quote.customerName || '-',
             施工工序: `#${item.step.stepIndex + 1} ${item.step.stepName} (${item.step.days}天)`,
             工程團隊: item.resolvedTeamName || '未指派',
-            領班及電話: [item.team?.leaderName, item.team?.phone].filter(Boolean).join(' ') || '-'
+            領班及電話:
+              item.teamsList
+                .map(rt => [rt.team?.leaderName, rt.team?.phone].filter(Boolean).join(' '))
+                .filter(Boolean)
+                .join(' / ') || '-'
           });
         });
       }
@@ -719,16 +755,22 @@ export default function EngineeringCalendarExportModal({
       selectedUnitProject.steps
         .filter(stepMatchesTeamFilter)
         .forEach(st => {
-          const team = st.teamId ? teamsById[st.teamId] : undefined;
-          const teamName = team?.name || st.teamName || '未指派工程團隊';
+          const resolvedTeams = resolveStepAssignedTeams(st, teamsById);
+          const teamName = resolvedTeams.map(rt => rt.name).join('、') || '未指派工程團隊';
+          const tradeText = resolvedTeams.map(rt => rt.team?.trade).filter(Boolean).join('、') || '-';
+          const leaderText =
+            resolvedTeams
+              .map(rt => [rt.team?.leaderName, rt.team?.phone].filter(Boolean).join(' '))
+              .filter(Boolean)
+              .join(' / ') || '-';
           summaryRows.push({
             序號: `#${st.stepIndex + 1}`,
             工程項目: st.stepName,
             施工日期: `${st.startDate} ~ ${st.endDate}`,
             工作天數: st.days,
             工程團隊: teamName,
-            專業工種: team?.trade || '-',
-            領班及聯絡: [team?.leaderName, team?.phone].filter(Boolean).join(' ') || '-',
+            專業工種: tradeText,
+            領班及聯絡: leaderText,
             進度狀態: st.isCurrent ? '進行中' : st.isDone ? '已完成' : '待施工'
           });
         });
@@ -1353,29 +1395,48 @@ export default function EngineeringCalendarExportModal({
                                               <div
                                                 style={{
                                                   display: 'flex',
+                                                  flexWrap: 'wrap',
                                                   alignItems: 'center',
-                                                  justifyContent: 'space-between',
-                                                  gap: '4px',
+                                                  gap: '3px',
                                                   marginTop: '2px'
                                                 }}
                                               >
-                                                <span
-                                                  style={{
-                                                    display: 'inline-block',
-                                                    padding: '1px 5px',
-                                                    borderRadius: '3px',
-                                                    fontSize: '9px',
-                                                    fontWeight: 800,
-                                                    backgroundColor: entry.resolvedTeamName ? entry.teamColor : '#e2e8f0',
-                                                    color: entry.resolvedTeamName ? '#ffffff' : '#475569',
-                                                    maxWidth: '100%',
-                                                    overflow: 'hidden',
-                                                    textOverflow: 'ellipsis',
-                                                    whiteSpace: 'nowrap'
-                                                  }}
-                                                >
-                                                  {entry.resolvedTeamName || '未指派團隊'}
-                                                </span>
+                                                {entry.teamsList.length > 0 ? (
+                                                  entry.teamsList.map((rt, rtIdx) => (
+                                                    <span
+                                                      key={rt.id || `${rt.name}-${rtIdx}`}
+                                                      style={{
+                                                        display: 'inline-block',
+                                                        padding: '1px 5px',
+                                                        borderRadius: '3px',
+                                                        fontSize: '9px',
+                                                        fontWeight: 800,
+                                                        backgroundColor: rt.color,
+                                                        color: '#ffffff',
+                                                        maxWidth: '100%',
+                                                        overflow: 'hidden',
+                                                        textOverflow: 'ellipsis',
+                                                        whiteSpace: 'nowrap'
+                                                      }}
+                                                    >
+                                                      {rt.name}
+                                                    </span>
+                                                  ))
+                                                ) : (
+                                                  <span
+                                                    style={{
+                                                      display: 'inline-block',
+                                                      padding: '1px 5px',
+                                                      borderRadius: '3px',
+                                                      fontSize: '9px',
+                                                      fontWeight: 800,
+                                                      backgroundColor: '#e2e8f0',
+                                                      color: '#475569'
+                                                    }}
+                                                  >
+                                                    未指派團隊
+                                                  </span>
+                                                )}
                                               </div>
                                             </div>
                                           );
@@ -1425,19 +1486,40 @@ export default function EngineeringCalendarExportModal({
                                               >
                                                 {entry.step.stepName}
                                               </span>
-                                              <span
-                                                style={{
-                                                  flexShrink: 0,
-                                                  padding: '0.5px 4px',
-                                                  borderRadius: '3px',
-                                                  fontSize: '8.5px',
-                                                  fontWeight: 800,
-                                                  backgroundColor: entry.resolvedTeamName ? entry.teamColor : '#e2e8f0',
-                                                  color: entry.resolvedTeamName ? '#ffffff' : '#475569'
-                                                }}
-                                              >
-                                                {entry.resolvedTeamName || '未指派'}
-                                              </span>
+                                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2px', justifyContent: 'flex-end', flexShrink: 0 }}>
+                                                {entry.teamsList.length > 0 ? (
+                                                  entry.teamsList.map((rt, rtIdx) => (
+                                                    <span
+                                                      key={rt.id || `${rt.name}-${rtIdx}`}
+                                                      style={{
+                                                        flexShrink: 0,
+                                                        padding: '0.5px 4px',
+                                                        borderRadius: '3px',
+                                                        fontSize: '8.5px',
+                                                        fontWeight: 800,
+                                                        backgroundColor: rt.color,
+                                                        color: '#ffffff'
+                                                      }}
+                                                    >
+                                                      {rt.name}
+                                                    </span>
+                                                  ))
+                                                ) : (
+                                                  <span
+                                                    style={{
+                                                      flexShrink: 0,
+                                                      padding: '0.5px 4px',
+                                                      borderRadius: '3px',
+                                                      fontSize: '8.5px',
+                                                      fontWeight: 800,
+                                                      backgroundColor: '#e2e8f0',
+                                                      color: '#475569'
+                                                    }}
+                                                  >
+                                                    未指派
+                                                  </span>
+                                                )}
+                                              </div>
                                             </div>
                                           </div>
                                         );
@@ -1569,10 +1651,10 @@ export default function EngineeringCalendarExportModal({
                               </tr>
                             ) : (
                               monthSteps.map(step => {
-                                const assignedTeam = step.teamId ? teamsById[step.teamId] : undefined;
-                                const resolvedTeam = assignedTeam?.name || step.teamName || '';
+                                const resolvedTeams = resolveStepAssignedTeams(step, teamsById);
+                                const resolvedTeam = resolvedTeams.map(rt => rt.name).join('、');
                                 const stepPalette = STEP_HEX_COLORS[step.stepIndex % STEP_HEX_COLORS.length];
-                                const barBg = assignedTeam?.color || stepPalette.bg;
+                                const barBg = resolvedTeams[0]?.color || stepPalette.bg;
 
                                 return (
                                   <tr key={`${step.stepIndex}-${step.stepName}`}>
@@ -1599,22 +1681,27 @@ export default function EngineeringCalendarExportModal({
                                         verticalAlign: 'middle'
                                       }}
                                     >
-                                      {resolvedTeam ? (
-                                        <span
-                                          style={{
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            gap: '4px',
-                                            padding: '2px 6px',
-                                            borderRadius: '4px',
-                                            fontSize: '9.5px',
-                                            fontWeight: 800,
-                                            backgroundColor: barBg,
-                                            color: '#ffffff'
-                                          }}
-                                        >
-                                          {resolvedTeam}
-                                        </span>
+                                      {resolvedTeams.length > 0 ? (
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '3px' }}>
+                                          {resolvedTeams.map((rt, rtIdx) => (
+                                            <span
+                                              key={rt.id || `${rt.name}-${rtIdx}`}
+                                              style={{
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                gap: '4px',
+                                                padding: '2px 6px',
+                                                borderRadius: '4px',
+                                                fontSize: '9.5px',
+                                                fontWeight: 800,
+                                                backgroundColor: rt.color,
+                                                color: '#ffffff'
+                                              }}
+                                            >
+                                              {rt.name}
+                                            </span>
+                                          ))}
+                                        </div>
                                       ) : (
                                         <span style={{ fontSize: '9.5px', color: '#94a3b8', fontWeight: 700 }}>
                                           未指派
@@ -1879,10 +1966,10 @@ export default function EngineeringCalendarExportModal({
                                           }
                                         }
 
-                                        const assignedTeam = st.teamId ? teamsById[st.teamId] : undefined;
-                                        const resolvedTeam = assignedTeam?.name || st.teamName || '';
+                                        const resolvedTeams = resolveStepAssignedTeams(st, teamsById);
+                                        const resolvedTeam = resolvedTeams.map(rt => rt.name).join('、');
                                         const stepPalette = STEP_HEX_COLORS[st.stepIndex % STEP_HEX_COLORS.length];
-                                        const barBg = assignedTeam?.color || stepPalette.bg;
+                                        const barBg = resolvedTeams[0]?.color || stepPalette.bg;
                                         const labelText = resolvedTeam ? `${st.stepName} · ${resolvedTeam}` : st.stepName;
 
                                         return (
@@ -1997,10 +2084,12 @@ export default function EngineeringCalendarExportModal({
                       </thead>
                       <tbody>
                         {selectedUnitProject.steps.filter(stepMatchesTeamFilter).map(st => {
-                          const team = st.teamId ? teamsById[st.teamId] : undefined;
-                          const teamName = team?.name || st.teamName || '';
-                          const teamColor = team?.color || '#94a3b8';
-                          const leaderPhone = [team?.leaderName, team?.phone].filter(Boolean).join(' · ') || '-';
+                          const resolvedTeams = resolveStepAssignedTeams(st, teamsById);
+                          const leaderPhone =
+                            resolvedTeams
+                              .map(rt => [rt.team?.leaderName, rt.team?.phone].filter(Boolean).join(' · '))
+                              .filter(Boolean)
+                              .join(' / ') || '-';
                           const statusLabel = st.isCurrent ? '施工中' : st.isDone ? '已完成' : '待施工';
                           const statusBg = st.isCurrent ? '#fef3c7' : st.isDone ? '#d1fae5' : '#f1f5f9';
                           const statusText = st.isCurrent ? '#b45309' : st.isDone ? '#047857' : '#64748b';
@@ -2025,23 +2114,30 @@ export default function EngineeringCalendarExportModal({
                                 {st.days} 天
                               </td>
                               <td style={{ border: '1px solid #cbd5e1', padding: '5px 7px', fontWeight: 800 }}>
-                                {teamName ? (
-                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#0f172a' }}>
-                                    <span
-                                      style={{
-                                        width: '8px',
-                                        height: '8px',
-                                        borderRadius: '9999px',
-                                        backgroundColor: teamColor,
-                                        display: 'inline-block',
-                                        flexShrink: 0
-                                      }}
-                                    />
-                                    <span>{teamName}</span>
-                                    {team?.trade && (
-                                      <span style={{ fontSize: '9.5px', color: '#64748b', fontWeight: 600 }}>({team.trade})</span>
-                                    )}
-                                  </span>
+                                {resolvedTeams.length > 0 ? (
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                                    {resolvedTeams.map((rt, rtIdx) => (
+                                      <span
+                                        key={rt.id || `${rt.name}-${rtIdx}`}
+                                        style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#0f172a' }}
+                                      >
+                                        <span
+                                          style={{
+                                            width: '8px',
+                                            height: '8px',
+                                            borderRadius: '9999px',
+                                            backgroundColor: rt.color,
+                                            display: 'inline-block',
+                                            flexShrink: 0
+                                          }}
+                                        />
+                                        <span>{rt.name}</span>
+                                        {rt.team?.trade && (
+                                          <span style={{ fontSize: '9.5px', color: '#64748b', fontWeight: 600 }}>({rt.team.trade})</span>
+                                        )}
+                                      </span>
+                                    ))}
+                                  </div>
                                 ) : (
                                   <span style={{ color: '#94a3b8', fontWeight: 700 }}>未指派</span>
                                 )}

@@ -10,6 +10,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { CalendarEvent, Quotation, UserAccount, ScheduleStep, QuoteSettings, LeaveCategory, EngineeringTeam } from '../types';
 import EngineeringCalendarExportModal from './EngineeringCalendarExportModal';
+import { getStepAssignedTeamIds, resolveStepAssignedTeams } from '../lib/engineeringSchedule';
 import { 
   calculateEmployeeLeaveBalances, 
   createLieuGrantFromWorkEvent, 
@@ -397,10 +398,17 @@ export default function CalendarDashboard({
       laneIndex: number;
       teamId?: string;
       teamName?: string;
+      teamIds?: string[];
+      teamNames?: string[];
     }>;
     projectStartDate: string;
     projectEndDate: string;
   } | null>(null);
+  const [extraTeamSlots, setExtraTeamSlots] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    setExtraTeamSlots({});
+  }, [engDetailProject?.quote.id]);
 
   // Search and view mode filters for Company Calendar
   const [generalSearchQuery, setGeneralSearchQuery] = useState<string>('');
@@ -2029,9 +2037,10 @@ export default function CalendarDashboard({
   }, [validTeamListIdSet]);
 
   const renderGroupedTeamSelectOptions = useCallback(
-    (selectedTeamId?: string) => {
+    (selectedTeamId?: string, excludeTeamIds: string[] = []) => {
+      const excludeSet = new Set(excludeTeamIds.filter(id => id && id !== selectedTeamId));
       const eligibleTeams = engineeringTeams.filter(
-        t => t.isActive || (selectedTeamId ? t.id === selectedTeamId : false)
+        t => !excludeSet.has(t.id) && (t.isActive || (selectedTeamId ? t.id === selectedTeamId : false))
       );
 
       if (sortedTeamLists.length > 0) {
@@ -2088,21 +2097,35 @@ export default function CalendarDashboard({
     [engineeringTeams, sortedTeamLists, getTeamValidListIds]
   );
 
-  const handleAssignStepTeam = async (quote: Quotation, stepIndex: number, teamId: string | null) => {
+  const handleUpdateStepTeamIds = async (quote: Quotation, stepIndex: number, nextTeamIds: string[]) => {
     if (!effectiveCanManageEngTeams) {
       setPermissionError('您沒有指派或修改工程團隊的權限');
       return;
     }
     if (!onUpdateQuotationSteps) return;
-    const team = teamId ? teamsById[teamId] : null;
+
+    const cleanIds: string[] = [];
+    const seen = new Set<string>();
+    nextTeamIds.forEach(id => {
+      const trimmed = typeof id === 'string' ? id.trim() : '';
+      if (trimmed && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        cleanIds.push(trimmed);
+      }
+    });
+
+    const cleanNames = cleanIds.map(id => teamsById[id]?.name || id);
+
     setIsSavingStepTeam(true);
     try {
       const updatedSteps = (quote.scheduleSteps || []).map((st, idx) =>
         idx === stepIndex
           ? {
               ...st,
-              teamId: team ? team.id : undefined,
-              teamName: team ? team.name : undefined
+              teamIds: cleanIds.length > 0 ? cleanIds : undefined,
+              teamNames: cleanNames.length > 0 ? cleanNames : undefined,
+              teamId: cleanIds[0] || undefined,
+              teamName: cleanNames[0] || undefined
             }
           : st
       );
@@ -2128,6 +2151,8 @@ export default function CalendarDashboard({
     laneIndex: number;
     teamId?: string;
     teamName?: string;
+    teamIds?: string[];
+    teamNames?: string[];
   };
 
   // Resolve full chronological & parallel schedule per project (skipping weekends, HK holidays & CNY 2/4-2/15)
@@ -2222,6 +2247,13 @@ export default function CalendarDashboard({
         const isCurrent = todayStr >= startStr && todayStr <= endStr && !getEngDayOffReason(todayStr).isNonWorking;
         const isDone = endStr < todayStr;
 
+        const stepTeamIds = getStepAssignedTeamIds(step);
+        const stepTeamNames = Array.isArray(step.teamNames) && step.teamNames.length > 0
+          ? step.teamNames
+          : step.teamName
+          ? [step.teamName]
+          : undefined;
+
         steps.push({
           quoteId: quote.id,
           internalNumber: quote.internalNumber || '',
@@ -2236,8 +2268,10 @@ export default function CalendarDashboard({
           isDone,
           stepIndex,
           laneIndex: 0,
-          teamId: step.teamId || undefined,
-          teamName: step.teamName || undefined
+          teamId: stepTeamIds[0] || step.teamId || undefined,
+          teamName: stepTeamNames?.[0] || step.teamName || undefined,
+          teamIds: stepTeamIds.length > 0 ? stepTeamIds : undefined,
+          teamNames: stepTeamNames
         });
       });
 
@@ -2372,9 +2406,9 @@ export default function CalendarDashboard({
             ? proj.activeTodaySteps
             : proj.steps;
         if (engTeamFilter === 'unassigned') {
-          return relevantSteps.some(s => !s.teamId);
+          return relevantSteps.some(s => getStepAssignedTeamIds(s).length === 0);
         }
-        return relevantSteps.some(s => s.teamId === engTeamFilter);
+        return relevantSteps.some(s => getStepAssignedTeamIds(s).includes(engTeamFilter));
       }
       return true;
     });
@@ -4701,12 +4735,12 @@ export default function CalendarDashboard({
                                           ? { marginLeft: '-2px', width: 'calc(100%)' }
                                           : { marginLeft: '-2px', width: 'calc(100% + 3px)' };
 
-                                      const assignedTeam = step.teamId ? teamsById[step.teamId] : undefined;
-                                      const resolvedTeamName = assignedTeam?.name || step.teamName || '';
+                                      const resolvedTeams = resolveStepAssignedTeams(step, teamsById);
+                                      const resolvedTeamNamesText = resolvedTeams.map(rt => rt.name).join('、');
                                       const showCheck = step.isDone && (engDensityMode === 'expanded' ? spanLen >= 2 : spanLen >= 3);
                                       const showDays = engDensityMode === 'expanded' ? spanLen >= 2 : spanLen >= 4;
-                                      const showTeamTag = Boolean(resolvedTeamName) && (engDensityMode === 'expanded' ? spanLen >= 2 : spanLen >= 3);
-                                      const barLabel = `${showCheck ? '✓ ' : ''}${step.stepName}${showDays ? ` (${step.days}天)` : ''}${showTeamTag ? ` · ${resolvedTeamName}` : ''}`;
+                                      const showTeamTag = resolvedTeams.length > 0 && (engDensityMode === 'expanded' ? spanLen >= 2 : spanLen >= 3);
+                                      const barLabel = `${showCheck ? '✓ ' : ''}${step.stepName}${showDays ? ` (${step.days}天)` : ''}${showTeamTag ? ` · ${resolvedTeamNamesText}` : ''}`;
 
                                       return (
                                         <div
@@ -4715,7 +4749,7 @@ export default function CalendarDashboard({
                                             e.stopPropagation();
                                             setStepAssignTarget({ quoteId: quote.id, stepIndex: step.stepIndex });
                                           }}
-                                          title={`${displayOrderNo} (${quote.address})\n工序 ${step.stepIndex + 1}: ${step.stepName} (${step.days}天)\n區間: ${step.startDate} ~ ${step.endDate} [${step.isCurrent ? '進行中' : step.isDone ? '已完成' : '待施工'}]\n負責團隊: ${resolvedTeamName ? `${resolvedTeamName}${assignedTeam?.leaderName ? ` (${assignedTeam.leaderName})` : ''}` : '未指派（點擊色條即可指派）'}`}
+                                          title={`${displayOrderNo} (${quote.address})\n工序 ${step.stepIndex + 1}: ${step.stepName} (${step.days}天)\n區間: ${step.startDate} ~ ${step.endDate} [${step.isCurrent ? '進行中' : step.isDone ? '已完成' : '待施工'}]\n負責團隊: ${resolvedTeams.length > 0 ? resolvedTeams.map(rt => `${rt.name}${rt.team?.leaderName ? ` (${rt.team.leaderName})` : ''}`).join('、') : '未指派（點擊色條即可指派）'}`}
                                           style={segmentStyle}
                                           className={`relative h-5 sm:h-6 flex items-center font-bold leading-none select-none cursor-pointer hover:brightness-95 transition-all ${stepColor.bg} ${roundingClass} ${currentRingClass}`}
                                         >
@@ -4728,11 +4762,16 @@ export default function CalendarDashboard({
                                                 width: spanLen === 1 ? '100%' : `calc(${spanLen * 100}% + ${spanLen - 4}px)`
                                               }}
                                             >
-                                              {resolvedTeamName && (
-                                                <span
-                                                  className="w-1.5 h-1.5 rounded-full shrink-0 ring-1 ring-white/90"
-                                                  style={{ backgroundColor: assignedTeam?.color || '#ffffff' }}
-                                                />
+                                              {resolvedTeams.length > 0 && (
+                                                <span className="flex items-center gap-0.5 shrink-0">
+                                                  {resolvedTeams.map((rt, rtIdx) => (
+                                                    <span
+                                                      key={rt.id || `${rt.name}-${rtIdx}`}
+                                                      className="w-1.5 h-1.5 rounded-full shrink-0 ring-1 ring-white/90"
+                                                      style={{ backgroundColor: rt.color || '#ffffff' }}
+                                                    />
+                                                  ))}
+                                                </span>
                                               )}
                                               <span
                                                 className={`block w-full whitespace-nowrap overflow-hidden leading-none ${
@@ -5545,8 +5584,7 @@ export default function CalendarDashboard({
                       const projKey = step.internalNumber || step.customerName || step.quoteId;
                       const projPalette = getProjectColorPalette(projKey);
 
-                      const assignedTeam = step.teamId ? teamsById[step.teamId] : undefined;
-                      const resolvedTeamName = assignedTeam?.name || step.teamName || '';
+                      const resolvedTeams = resolveStepAssignedTeams(step, teamsById);
 
                       return (
                         <div 
@@ -5574,14 +5612,15 @@ export default function CalendarDashboard({
                               <Hammer className="w-3.5 h-3.5" style={{ color: projPalette.primaryHex }} />
                               <span>{step.stepName}</span>
                               <span className="text-[9.5px] text-slate-400 font-normal">({step.days}天)</span>
-                              {resolvedTeamName && (
+                              {resolvedTeams.map((rt, rtIdx) => (
                                 <span
+                                  key={rt.id || `${rt.name}-${rtIdx}`}
                                   className="text-[9.5px] font-extrabold text-white px-1.5 py-0.5 rounded"
-                                  style={{ backgroundColor: assignedTeam?.color || '#475569' }}
+                                  style={{ backgroundColor: rt.color }}
                                 >
-                                  👷 {resolvedTeamName}
+                                  {rt.name}
                                 </span>
-                              )}
+                              ))}
                             </div>
                             <div className="flex items-center gap-1.5">
                               <span className="text-[9.5px] text-slate-500 font-mono">
@@ -5601,7 +5640,7 @@ export default function CalendarDashboard({
                                   onClick={() => setStepAssignTarget({ quoteId: step.quoteId, stepIndex: step.stepIndex })}
                                   className="text-[9.5px] font-bold px-2 py-0.5 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 cursor-pointer"
                                 >
-                                  {resolvedTeamName ? '更換團隊' : '指派團隊'}
+                                  {resolvedTeams.length > 0 ? '更換／增減團隊' : '指派團隊'}
                                 </button>
                               )}
                             </div>
@@ -5702,8 +5741,36 @@ export default function CalendarDashboard({
                 <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
                   {activeDetailProj.steps.map(step => {
                     const stepColor = getGanttStepColor(step.stepIndex);
-                    const assignedTeam = step.teamId ? teamsById[step.teamId] : undefined;
-                    const resolvedTeamName = assignedTeam?.name || step.teamName || '';
+                    const assignedIds = getStepAssignedTeamIds(step);
+                    const resolvedTeams = resolveStepAssignedTeams(step, teamsById);
+                    const slotKey = `${activeDetailProj.quote.id}-${step.stepIndex}`;
+                    const pendingExtraCount = extraTeamSlots[slotKey] || 0;
+                    const primarySlotCount = Math.max(1, assignedIds.length);
+                    const totalSlotsCount = primarySlotCount + pendingExtraCount;
+                    const primaryTeamId = assignedIds[0] || '';
+                    const extraSlotIndices = Array.from({ length: Math.max(0, totalSlotsCount - 1) }, (_, idx) => idx + 1);
+
+                    const updateSlotTeam = async (slotIdx: number, selectedId: string) => {
+                      const nextIds = [...assignedIds];
+                      if (selectedId) {
+                        if (slotIdx < nextIds.length) {
+                          nextIds[slotIdx] = selectedId;
+                        } else {
+                          nextIds.push(selectedId);
+                        }
+                      } else if (slotIdx < nextIds.length) {
+                        nextIds.splice(slotIdx, 1);
+                      }
+
+                      if (slotIdx >= primarySlotCount && selectedId) {
+                        setExtraTeamSlots(prev => ({
+                          ...prev,
+                          [slotKey]: Math.max(0, (prev[slotKey] || 0) - 1)
+                        }));
+                      }
+
+                      await handleUpdateStepTeamIds(activeDetailProj.quote, step.stepIndex, nextIds);
+                    };
 
                     return (
                       <div
@@ -5740,34 +5807,99 @@ export default function CalendarDashboard({
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0 justify-end">
+                        <div className="flex flex-col items-end gap-1.5 shrink-0">
                           {effectiveCanManageEngTeams && onUpdateQuotationSteps ? (
-                            <select
-                              disabled={isSavingStepTeam}
-                              value={step.teamId || ''}
-                              onChange={(e) =>
-                                handleAssignStepTeam(
-                                  activeDetailProj.quote,
-                                  step.stepIndex,
-                                  e.target.value || null
-                                )
-                              }
-                              className={`px-2.5 py-1.5 text-xs font-bold border rounded-lg focus:outline-none focus:border-amber-500 cursor-pointer max-w-[200px] ${
-                                step.teamId
-                                  ? 'border-slate-300 bg-white text-slate-900'
-                                  : 'border-dashed border-amber-300 bg-amber-50/40 text-amber-800'
-                              }`}
-                            >
-                              <option value="">-- 未指派團隊 --</option>
-                              {renderGroupedTeamSelectOptions(step.teamId)}
-                            </select>
-                          ) : resolvedTeamName ? (
-                            <span
-                              className="px-2 py-1 rounded-lg text-[11px] font-bold text-white"
-                              style={{ backgroundColor: assignedTeam?.color || '#475569' }}
-                            >
-                              👷 {resolvedTeamName}
-                            </span>
+                            <>
+                              <div className="flex items-center gap-1.5">
+                                <select
+                                  disabled={isSavingStepTeam}
+                                  value={primaryTeamId}
+                                  onChange={(e) => updateSlotTeam(0, e.target.value)}
+                                  className={`px-2.5 py-1.5 text-xs font-bold border rounded-lg focus:outline-none focus:border-amber-500 cursor-pointer max-w-[190px] ${
+                                    primaryTeamId
+                                      ? 'border-slate-300 bg-white text-slate-900'
+                                      : 'border-dashed border-amber-300 bg-amber-50/40 text-amber-800'
+                                  }`}
+                                >
+                                  <option value="">-- 未指派團隊 --</option>
+                                  {renderGroupedTeamSelectOptions(
+                                    primaryTeamId,
+                                    assignedIds.filter((_, i) => i !== 0)
+                                  )}
+                                </select>
+                                <button
+                                  type="button"
+                                  disabled={isSavingStepTeam}
+                                  onClick={() =>
+                                    setExtraTeamSlots(prev => ({
+                                      ...prev,
+                                      [slotKey]: (prev[slotKey] || 0) + 1
+                                    }))
+                                  }
+                                  className="w-7 h-7 flex items-center justify-center rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-700 font-bold cursor-pointer transition-colors shrink-0 disabled:opacity-50"
+                                  title="新增同時進行工作的工程隊伍"
+                                  aria-label="新增同時進行工作的工程隊伍"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+
+                              {extraSlotIndices.map(slotIdx => {
+                                const slotTeamId = assignedIds[slotIdx] || '';
+                                return (
+                                  <div key={`${slotKey}-slot-${slotIdx}`} className="flex items-center gap-1.5">
+                                    <select
+                                      disabled={isSavingStepTeam}
+                                      value={slotTeamId}
+                                      onChange={(e) => updateSlotTeam(slotIdx, e.target.value)}
+                                      className={`px-2.5 py-1.5 text-xs font-bold border rounded-lg focus:outline-none focus:border-amber-500 cursor-pointer max-w-[190px] ${
+                                        slotTeamId
+                                          ? 'border-slate-300 bg-white text-slate-900'
+                                          : 'border-dashed border-amber-300 bg-amber-50/40 text-amber-800'
+                                      }`}
+                                    >
+                                      <option value="">-- 選擇第 {slotIdx + 1} 隊伍 --</option>
+                                      {renderGroupedTeamSelectOptions(
+                                        slotTeamId,
+                                        assignedIds.filter((_, i) => i !== slotIdx)
+                                      )}
+                                    </select>
+                                    <button
+                                      type="button"
+                                      disabled={isSavingStepTeam}
+                                      onClick={async () => {
+                                        if (slotIdx < assignedIds.length) {
+                                          const nextIds = assignedIds.filter((_, i) => i !== slotIdx);
+                                          await handleUpdateStepTeamIds(activeDetailProj.quote, step.stepIndex, nextIds);
+                                        } else {
+                                          setExtraTeamSlots(prev => ({
+                                            ...prev,
+                                            [slotKey]: Math.max(0, (prev[slotKey] || 0) - 1)
+                                          }));
+                                        }
+                                      }}
+                                      className="w-7 h-7 flex items-center justify-center rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer transition-colors shrink-0 disabled:opacity-50"
+                                      title="移除此工程隊伍"
+                                      aria-label="移除此工程隊伍"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </>
+                          ) : resolvedTeams.length > 0 ? (
+                            <div className="flex flex-wrap items-center justify-end gap-1">
+                              {resolvedTeams.map((rt, rtIdx) => (
+                                <span
+                                  key={rt.id || `${rt.name}-${rtIdx}`}
+                                  className="px-2 py-1 rounded-lg text-[11px] font-bold text-white"
+                                  style={{ backgroundColor: rt.color }}
+                                >
+                                  {rt.name}
+                                </span>
+                              ))}
+                            </div>
                           ) : (
                             <span className="text-[11px] text-slate-400">未指派團隊</span>
                           )}
@@ -5788,7 +5920,9 @@ export default function CalendarDashboard({
         const targetStep = targetProj?.steps.find(s => s.stepIndex === stepAssignTarget.stepIndex);
         if (!targetProj || !targetStep) return null;
 
-        const currentTeam = targetStep.teamId ? teamsById[targetStep.teamId] : undefined;
+        const assignedIds = getStepAssignedTeamIds(targetStep);
+        const assignedIdSet = new Set(assignedIds);
+        const resolvedTeams = resolveStepAssignedTeams(targetStep, teamsById);
 
         return (
           <div
@@ -5803,7 +5937,7 @@ export default function CalendarDashboard({
                 <div className="min-w-0 space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-[10px] font-extrabold bg-amber-500/20 text-amber-300 border border-amber-500/40 px-2 py-0.5 rounded">
-                      👷 工序指派工程團隊
+                      工序指派工程團隊（支援多隊同時施工）
                     </span>
                     <span className="font-mono text-xs font-bold text-slate-300">
                       {targetProj.quote.internalNumber || targetProj.quote.id}
@@ -5831,13 +5965,19 @@ export default function CalendarDashboard({
                   <span className="font-mono font-bold text-slate-700">
                     施工區間：{targetStep.startDate} ~ {targetStep.endDate}（{targetStep.days} 天）
                   </span>
-                  {currentTeam || targetStep.teamName ? (
-                    <span
-                      className="px-2 py-0.5 rounded-md text-[11px] font-extrabold text-white"
-                      style={{ backgroundColor: currentTeam?.color || '#475569' }}
-                    >
-                      目前：{currentTeam?.name || targetStep.teamName}
-                    </span>
+                  {resolvedTeams.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-[11px] font-bold text-slate-500 mr-0.5">目前：</span>
+                      {resolvedTeams.map((rt, rtIdx) => (
+                        <span
+                          key={rt.id || `${rt.name}-${rtIdx}`}
+                          className="px-2 py-0.5 rounded-md text-[11px] font-extrabold text-white"
+                          style={{ backgroundColor: rt.color }}
+                        >
+                          {rt.name}
+                        </span>
+                      ))}
+                    </div>
                   ) : (
                     <span className="text-[11px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
                       尚未指派團隊
@@ -5867,20 +6007,25 @@ export default function CalendarDashboard({
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    <div className="font-extrabold text-slate-700">點擊下方工程團隊立即指派：</div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-extrabold text-slate-700">點擊工程團隊切換指派（可複選同時施工）：</span>
+                      <span className="text-[10.5px] font-bold text-slate-400">已選 {assignedIds.length} 隊</span>
+                    </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {engineeringTeams
-                        .filter(t => t.isActive || t.id === targetStep.teamId)
+                        .filter(t => t.isActive || assignedIdSet.has(t.id))
                         .map(team => {
-                          const isAssigned = targetStep.teamId === team.id;
+                          const isAssigned = assignedIdSet.has(team.id);
                           return (
                             <button
                               key={team.id}
                               type="button"
                               disabled={isSavingStepTeam}
                               onClick={async () => {
-                                await handleAssignStepTeam(targetProj.quote, targetStep.stepIndex, team.id);
-                                setStepAssignTarget(null);
+                                const nextIds = isAssigned
+                                  ? assignedIds.filter(id => id !== team.id)
+                                  : [...assignedIds, team.id];
+                                await handleUpdateStepTeamIds(targetProj.quote, targetStep.stepIndex, nextIds);
                               }}
                               className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
                                 isAssigned
@@ -5910,12 +6055,12 @@ export default function CalendarDashboard({
 
                 <div className="border-t border-slate-100 pt-3 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    {effectiveCanManageEngTeams && targetStep.teamId && (
+                    {effectiveCanManageEngTeams && assignedIds.length > 0 && (
                       <button
                         type="button"
                         disabled={isSavingStepTeam}
                         onClick={async () => {
-                          await handleAssignStepTeam(targetProj.quote, targetStep.stepIndex, null);
+                          await handleUpdateStepTeamIds(targetProj.quote, targetStep.stepIndex, []);
                           setStepAssignTarget(null);
                         }}
                         className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg font-bold cursor-pointer"

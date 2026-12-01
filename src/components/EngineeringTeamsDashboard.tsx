@@ -13,6 +13,7 @@ import {
   expandStepWorkingDates,
   formatLocalDateKey,
   getEngDayOffReason,
+  getStepAssignedTeamIds,
   isActiveScheduledQuotation,
   ResolvedEngStep,
   resolveQuotationEngineeringTimeline
@@ -250,15 +251,18 @@ export default function EngineeringTeamsDashboard({
 
         totalMonthSteps++;
 
-        if (step.teamId && stats[step.teamId]) {
-          const entry = stats[step.teamId];
-          entry.unitSteps.push({ quote: proj.quote, step, monthDates });
-          monthDates.forEach(dStr => {
-            entry.workDaysSet.add(dStr);
-            if (!entry.dayAssignments[dStr]) {
-              entry.dayAssignments[dStr] = [];
-            }
-            entry.dayAssignments[dStr].push({ step, quote: proj.quote });
+        const validAssignedIds = getStepAssignedTeamIds(step).filter(id => Boolean(stats[id]));
+        if (validAssignedIds.length > 0) {
+          validAssignedIds.forEach(tId => {
+            const entry = stats[tId];
+            entry.unitSteps.push({ quote: proj.quote, step, monthDates });
+            monthDates.forEach(dStr => {
+              entry.workDaysSet.add(dStr);
+              if (!entry.dayAssignments[dStr]) {
+                entry.dayAssignments[dStr] = [];
+              }
+              entry.dayAssignments[dStr].push({ step, quote: proj.quote });
+            });
           });
         } else {
           unassigned.push({ quote: proj.quote, step, monthDates });
@@ -602,7 +606,9 @@ export default function EngineeringTeamsDashboard({
           ? {
               ...st,
               teamId: team ? team.id : undefined,
-              teamName: team ? team.name : undefined
+              teamName: team ? team.name : undefined,
+              teamIds: team ? [team.id] : undefined,
+              teamNames: team ? [team.name] : undefined
             }
           : st
       );

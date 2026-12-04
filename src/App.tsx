@@ -32,14 +32,11 @@ import * as XLSX from 'xlsx';
 import { saveStandardLibraryToFirebase, loadStandardLibraryFromFirebase } from './db/standardItems';
 import { dbGet, dbSet, dbClear } from './indexedDB';
 import {
-  initDefaultAdmin,
   initSharedDataIfEmpty,
-  authenticateFirestoreUser,
-  verifyUserWithServerList,
+  sanitizeUserAccount,
   listenToUsers,
   listenToCurrentUser,
   saveUserAccount,
-  deleteUserAccount,
   listenToQuotations,
   saveQuotationToFirestore,
   deleteQuotationFromFirestore,
@@ -80,6 +77,11 @@ import {
   fetchEngineeringTeams,
   fetchBackups
 } from './lib/firebase';
+import {
+  authFetch,
+  clearLegacyBrowserAuthStorage,
+  setAuthToken
+} from './lib/authClient';
 import CalendarDashboard, { getUserColorPalette, USER_COLOR_PALETTES } from './components/CalendarDashboard';
 import { 
   checkAndTriggerDaily8AMNotification, 
@@ -2647,6 +2649,20 @@ const APP_CHANGELOG = [
     details: [
       '單一工序支援新增「＋」指派複數工程隊伍同時施工 (Simultaneous Multi-Team Assignment per Step)：於工地明細彈窗派工選單旁新增「＋」按鈕，支援同一工序加入兩個或以上工程團隊同時施工並自由增減隊伍；同步支援於行事日曆橫向矩陣、色條快速複選視窗、手機端日曆及匯出日曆完整顯示多隊伍標籤與派工統計。'
     ]
+  },
+  {
+    version: '3.2.84',
+    date: '2026-12-04',
+    details: [
+      '全面重構身分驗證與帳號憑證安全架構 (Server-Side scrypt Auth & Credential Isolation)：移除 Firestore users 集合與備份中之明文密碼，由後端自動遷移並以 Node crypto scrypt 隨機加鹽雜湊驗證；全面停止將用戶物件與憑證寫入 localStorage.artisan_user，改為僅存於記憶體之 HMAC-SHA256 簽章 Bearer Token，並於 Firestore 安全規則禁止寫入任何密碼欄位。'
+    ]
+  },
+  {
+    version: '3.2.85',
+    date: '2026-12-04',
+    details: [
+      '修復登入與憑證持久化問題 (Encrypted Firestore Auth Vault & Login Recovery)：新增 AES-256-GCM 加密之雲端憑證保險庫 auth_vault，確保密碼雜湊與工作階段金鑰於容器重啟、快照還原及 Serverless 冷啟動後永久保留；移除容易受瀏覽器自動填充誤觸鎖定的隱形蜜罐欄位並清除舊版鎖定快取，於尚未建立管理員憑證時顯示 ADMIN_PASSCODE 登入引導提示。'
+    ]
   }
 ];
 
@@ -3947,7 +3963,7 @@ export const getComparableQuoteSnapshot = (quote: Quotation | null | undefined):
 // Constants for Login Rate Limiting & Anti-Brute-Force
 const LOGIN_MAX_FAILED_ATTEMPTS = 5;
 const LOGIN_LOCKOUT_DURATION_MS = 10 * 60 * 1000; // 10 minutes (600,000 ms)
-const LOGIN_SECURITY_STORAGE_KEY = 'artisan_login_security_v1';
+const LOGIN_SECURITY_STORAGE_KEY = 'artisan_login_security_v2';
 
 interface LoginSecurityState {
   failedAttempts: number;
@@ -4206,8 +4222,7 @@ export default function App() {
     try {
       await saveUserAccount(updatedUser);
       setCurrentUser(updatedUser);
-      localStorage.setItem('artisan_user', JSON.stringify(updatedUser));
-      
+
       // Update local accountsList in real-time
       setAccountsList(prev => prev.map(acc => {
         if (acc.username === currentUser.username) {
@@ -4215,7 +4230,7 @@ export default function App() {
         }
         return acc;
       }));
-      
+
       setHexInput(colorHex.replace('#', ''));
       setHexError(null);
     } catch (err) {
@@ -4224,24 +4239,32 @@ export default function App() {
     }
   };
 
+  const updateAccountPermissionsViaApi = async (username: string, permissions: Record<string, boolean>) => {
+    const res = await authFetch(`/api/accounts/${encodeURIComponent(username)}/permissions`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ permissions })
+    });
+    const data = await res.json();
+    if (!res.ok || !data?.success) {
+      throw new Error(data?.message || '更新權限失敗');
+    }
+    return sanitizeUserAccount(data.account);
+  };
+
   const handleToggleUserPermission = async (user: UserAccount, key: string, val: boolean) => {
     if (isProtectedAdmin(user.username)) {
       showToast('超級管理員權限不可被更改', 'info');
       return;
     }
-    
+
     const updatedPermissions = {
       ...(user.permissions || {}),
       [key]: val
     };
-    
-    const updatedUser: UserAccount = {
-      ...user,
-      permissions: updatedPermissions
-    };
-    
+
     try {
-      await saveUserAccount(updatedUser);
+      await updateAccountPermissionsViaApi(user.username, updatedPermissions);
       showToast(`已成功更新 @${user.username} 的權限`);
     } catch (err) {
       console.error("Failed to update user permission", err);
@@ -4254,15 +4277,24 @@ export default function App() {
     if (targetUsernames.length === 0) return;
     setIsBatchApplying(true);
     try {
-      const promises = targetUsernames.map(async (uname) => {
-        if (isProtectedAdmin(uname)) return;
-        const user = accountsList.find(acc => acc.username === uname);
-        if (!user) return;
-        const currentPerms = { ...(user.permissions || {}) };
-        currentPerms[key] = val;
-        await saveUserAccount({ ...user, permissions: currentPerms });
+      const updates = targetUsernames
+        .filter(uname => !isProtectedAdmin(uname))
+        .map(uname => {
+          const user = accountsList.find(acc => acc.username === uname);
+          if (!user) return null;
+          return {
+            username: uname,
+            permissions: { ...(user.permissions || {}), [key]: val }
+          };
+        })
+        .filter(Boolean);
+
+      const res = await authFetch('/api/accounts/batch-permissions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates })
       });
-      await Promise.all(promises);
+      if (!res.ok) throw new Error('Batch update failed');
       showToast(`已批量${val ? '開啟' : '關閉'} ${targetUsernames.length} 位成員之指定權限`);
     } catch (err) {
       console.error("Batch permission error", err);
@@ -4279,17 +4311,24 @@ export default function App() {
     if (!preset) return;
     setIsBatchApplying(true);
     try {
-      const promises = targetUsernames.map(async (uname) => {
-        if (isProtectedAdmin(uname)) return;
-        const user = accountsList.find(acc => acc.username === uname);
-        if (!user) return;
-        const updatedPerms = {
-          ...(user.permissions || {}),
-          ...preset.perms
-        };
-        await saveUserAccount({ ...user, permissions: updatedPerms });
+      const updates = targetUsernames
+        .filter(uname => !isProtectedAdmin(uname))
+        .map(uname => {
+          const user = accountsList.find(acc => acc.username === uname);
+          if (!user) return null;
+          return {
+            username: uname,
+            permissions: { ...(user.permissions || {}), ...preset.perms }
+          };
+        })
+        .filter(Boolean);
+
+      const res = await authFetch('/api/accounts/batch-permissions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates })
       });
-      await Promise.all(promises);
+      if (!res.ok) throw new Error('Batch preset failed');
       showToast(`已成功為 ${targetUsernames.length} 位成員套用「${preset.name}」範本`);
     } catch (err) {
       console.error("Batch apply preset error", err);
@@ -4311,12 +4350,17 @@ export default function App() {
     setIsBatchApplying(true);
     try {
       const sourcePerms = { ...(sourceUser.permissions || {}) };
-      const promises = filteredTargets.map(async (uname) => {
-        const user = accountsList.find(acc => acc.username === uname);
-        if (!user) return;
-        await saveUserAccount({ ...user, permissions: { ...sourcePerms } });
+      const updates = filteredTargets.map(uname => ({
+        username: uname,
+        permissions: { ...sourcePerms }
+      }));
+
+      const res = await authFetch('/api/accounts/batch-permissions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates })
       });
-      await Promise.all(promises);
+      if (!res.ok) throw new Error('Batch clone failed');
       showToast(`已成功將「${sourceUser.displayName || sourceUser.username}」的權限複製給 ${filteredTargets.length} 位成員`);
     } catch (err) {
       console.error("Batch clone error", err);
@@ -4341,12 +4385,21 @@ export default function App() {
     }
   };
   
-  // Login form state & Anti-Brute-Force Security
+  // Login & First-Run Admin Setup state & Anti-Brute-Force Security
   const [loginUsername, setLoginUsername] = useState<string>('');
   const [loginPassword, setLoginPassword] = useState<string>('');
   const [showLoginPassword, setShowLoginPassword] = useState<boolean>(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loginLoading, setLoginLoading] = useState<boolean>(false);
+  const [needsAdminSetup, setNeedsAdminSetup] = useState<boolean>(false);
+  const [hasVaultAdmin, setHasVaultAdmin] = useState<boolean>(true);
+  const [hasEnvAdminPasscode, setHasEnvAdminPasscode] = useState<boolean>(false);
+  const [setupUsername, setSetupUsername] = useState<string>('whlee');
+  const [setupDisplayName, setSetupDisplayName] = useState<string>('管理員 whlee');
+  const [setupPassword, setSetupPassword] = useState<string>('');
+  const [setupConfirmPassword, setSetupConfirmPassword] = useState<string>('');
+  const [setupError, setSetupError] = useState<string | null>(null);
+  const [setupLoading, setSetupLoading] = useState<boolean>(false);
 
   // Security & Lockout State (5 failed attempts -> 10 mins lockout)
   const [failedAttemptsCount, setFailedAttemptsCount] = useState<number>(() => {
@@ -4378,8 +4431,6 @@ export default function App() {
     return 0;
   });
 
-  // Honeypot trap value (for detecting automated bots / web scrapers)
-  const [honeypotValue, setHoneypotValue] = useState<string>('');
   const lastLoginAttemptTimestampRef = useRef<number>(0);
 
   // Countdown timer for 10-minute lockout
@@ -4485,10 +4536,14 @@ export default function App() {
     if (!currentUser) return;
     if (showLoadingSpinner) setIsSyncing(true);
     try {
-      const [quotes, users, userSelf, sharedData, events, templates, orders, teams, backups] = await Promise.all([
+      const [quotes, accountsRes, meRes, sharedData, events, templates, orders, teams, backups] = await Promise.all([
         fetchQuotations(currentUser.role, currentUser.username),
-        fetchUsers(),
-        fetchCurrentUser(currentUser.username),
+        authFetch(currentUser.role === 'admin' ? '/api/accounts' : '/api/users/directory')
+          .then(r => r.ok ? r.json() : null)
+          .catch(() => null),
+        authFetch('/api/auth/me')
+          .then(r => ({ ok: r.ok, status: r.status, body: r.json() }))
+          .catch(() => null),
         fetchSharedData(),
         fetchCalendarEvents(),
         fetchProjectTemplates(),
@@ -4498,20 +4553,30 @@ export default function App() {
       ]);
 
       setQuotations(quotes);
-      if (users.length) {
-        setAccountsList(users);
-        // If online, check if currentUser still exists in server user list
-        if (typeof navigator !== 'undefined' && navigator.onLine && currentUser) {
-          const exists = users.some(u => u.username && u.username.trim().toLowerCase() === currentUser.username.trim().toLowerCase());
-          if (!exists) {
-            handleUserRemovedByServer();
-            return;
-          }
+      const fetchedUsers: UserAccount[] = accountsRes?.accounts || accountsRes?.users || [];
+      if (fetchedUsers.length > 0) {
+        setAccountsList(fetchedUsers.map(sanitizeUserAccount));
+      } else {
+        const fallbackUsers = await fetchUsers();
+        if (fallbackUsers.length) {
+          setAccountsList(fallbackUsers);
         }
       }
-      if (userSelf) {
-        setCurrentUser(userSelf);
-        localStorage.setItem('artisan_user', JSON.stringify(userSelf));
+
+      if (meRes) {
+        if (meRes.status === 401) {
+          handleUserRemovedByServer();
+          return;
+        }
+        const meJson = await meRes.body.catch(() => null);
+        if (meJson?.user) {
+          setCurrentUser(sanitizeUserAccount(meJson.user));
+        }
+      } else {
+        const userSelf = await fetchCurrentUser(currentUser.username);
+        if (userSelf) {
+          setCurrentUser(sanitizeUserAccount(userSelf));
+        }
       }
       if (sharedData) {
         setGlobalCategories(sharedData.categories);
@@ -4892,10 +4957,10 @@ export default function App() {
   };
 
   // --- SERVER USER AUTH VERIFICATION & OFFLINE READ-ONLY GUARDS ---
-  // When an employee is deleted on the server, automatically clear session and return to login screen
+  // When an employee is deleted on the server or session expires, clear in-memory session and return to login screen
   function handleUserRemovedByServer(customMessage?: string) {
-    localStorage.removeItem('artisan_token');
-    localStorage.removeItem('artisan_user');
+    setAuthToken(null);
+    clearLegacyBrowserAuthStorage();
     setCurrentUser(null);
     setSessionToken(null);
     setQuotations([]);
@@ -4909,48 +4974,54 @@ export default function App() {
     const errMsg = customMessage || '安全認證未通過，系統已自動退出至登入介面。';
     setLoginError(errMsg);
     setNotification({
-      message: '伺服器用戶校驗失敗：查無此帳號，已自動返回登入介面',
+      message: '伺服器用戶校驗失敗：查無此帳號或憑證已失效，已自動返回登入介面',
       type: 'error'
     });
   }
 
-  // Verifies current user session against live Firebase server
+  // Verifies current user session against backend server (/api/auth/me)
   async function verifyCurrentSessionWithServer(silent: boolean = false) {
-    const userToVerify = currentUser;
-    if (!userToVerify) return;
+    if (!currentUser || !sessionToken) return;
     setIsVerifyingServerAuth(true);
     try {
-      const res = await verifyUserWithServerList(userToVerify.username);
-      if (res.status === 'not_found') {
+      const res = await authFetch('/api/auth/me');
+      if (res.status === 401) {
         handleUserRemovedByServer();
         return;
       }
-      if (res.status === 'authenticated') {
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      if (data?.success && data?.user) {
+        const cleanUser = sanitizeUserAccount(data.user);
         setIsOfflineMode(false);
         setIsOnline(true);
         setIsOfflineModalOpen(false);
-        if (res.user) {
-          setCurrentUser(res.user);
-          localStorage.setItem('artisan_user', JSON.stringify(res.user));
+        setCurrentUser(cleanUser);
+
+        // Refresh directory / accounts list from server
+        const listUrl = cleanUser.role === 'admin' ? '/api/accounts' : '/api/users/directory';
+        const listRes = await authFetch(listUrl).catch(() => null);
+        if (listRes && listRes.ok) {
+          const listJson = await listRes.json().catch(() => null);
+          const listData = listJson?.accounts || listJson?.users || [];
+          if (Array.isArray(listData) && listData.length > 0) {
+            setAccountsList(listData.map(sanitizeUserAccount));
+          }
         }
-        if (res.allUsers && res.allUsers.length > 0) {
-          setAccountsList(res.allUsers);
-        }
+
         if (!silent) {
-          showToast('🟢 Firebase 伺服器用戶名單認證成功，已解除唯讀模式，恢復修改權限！', 'success');
-        }
-      } else {
-        // Offline / network failure
-        setIsOfflineMode(true);
-        setIsOnline(false);
-        if (!silent) {
-          showToast('目前處於離線狀態，無法連線認證伺服器。系統維持唯讀模式。', 'info');
+          showToast('🟢 伺服器安全認證成功，已解除唯讀模式，恢復修改權限！', 'success');
         }
       }
     } catch (err) {
       console.error('Session server verify error:', err);
       setIsOfflineMode(true);
       setIsOnline(false);
+      if (!silent) {
+        showToast('目前處於離線狀態，無法連線認證伺服器。系統維持唯讀模式。', 'info');
+      }
     } finally {
       setIsVerifyingServerAuth(false);
     }
@@ -4978,70 +5049,31 @@ export default function App() {
     }
   }, [currentUser, settingsTab]);
 
-  // Real-time synchronization listeners
+  // Mount initialization: purge any legacy localStorage user/token data and check server setup status
   useEffect(() => {
-    // 1. Check local session cache on mount & verify with Firebase server user list
-    const cachedUserStr = localStorage.getItem('artisan_user');
-    const cachedToken = localStorage.getItem('artisan_token');
-    
-    if (cachedUserStr && cachedToken) {
-      try {
-        const cachedUser = JSON.parse(cachedUserStr);
-        setCurrentUser(cachedUser);
-        setSessionToken(cachedToken);
+    clearLegacyBrowserAuthStorage();
+    try {
+      window.localStorage.removeItem('artisan_login_security_v1');
+    } catch {}
+    setIsLoading(false);
 
-        // Immediately verify with Firebase server user list (針對離職員工避免離線未驗證修改)
-        if (typeof navigator !== 'undefined' && !navigator.onLine) {
-          setIsOfflineMode(true);
-          setIsOnline(false);
-          setIsOfflineModalOpen(true);
-          setIsLoading(false);
-        } else {
-          setIsVerifyingServerAuth(true);
-          verifyUserWithServerList(cachedUser.username)
-            .then((res) => {
-              if (res.status === 'not_found') {
-                // User document not found in server users list (e.g. employee left/deleted)
-                handleUserRemovedByServer();
-              } else if (res.status === 'offline') {
-                setIsOfflineMode(true);
-                setIsOnline(false);
-                setIsOfflineModalOpen(true);
-              } else if (res.status === 'authenticated') {
-                setIsOfflineMode(false);
-                setIsOnline(true);
-                if (res.user) {
-                  setCurrentUser(res.user);
-                  localStorage.setItem('artisan_user', JSON.stringify(res.user));
-                }
-                if (res.allUsers && res.allUsers.length > 0) {
-                  setAccountsList(res.allUsers);
-                }
-              }
-            })
-            .catch((err) => {
-              console.error('Server user verification error on mount:', err);
-              setIsOfflineMode(true);
-              setIsOnline(false);
-              setIsOfflineModalOpen(true);
-            })
-            .finally(() => {
-              setIsVerifyingServerAuth(false);
-              setIsLoading(false);
-            });
+    fetch('/api/auth/setup-status')
+      .then(res => res.ok ? res.json() : null)
+      .then(data => {
+        if (data && typeof data.needsAdminSetup === 'boolean') {
+          setNeedsAdminSetup(data.needsAdminSetup);
         }
-      } catch (err) {
-        setIsLoading(false);
-      }
-    } else {
-      setIsLoading(false);
-    }
+        if (data && typeof data.hasVaultAdmin === 'boolean') {
+          setHasVaultAdmin(data.hasVaultAdmin);
+        }
+        if (data && typeof data.hasEnvAdminPasscode === 'boolean') {
+          setHasEnvAdminPasscode(data.hasEnvAdminPasscode);
+        }
+      })
+      .catch(() => {});
 
-    // Initialize defaults if they don't exist in Firestore
-    initDefaultAdmin().catch(e => console.warn('Skipped admin init:', e));
     initSharedDataIfEmpty(DEFAULT_CATEGORIES, DEFAULT_STANDARD_ITEMS, DEFAULT_SETTINGS).catch(e => console.warn('Skipped shared data init:', e));
 
-    // 2. Listen to shared data in real-time right on mount (so login page can use the theme settings immediately)
     const unsubShared = listenToSharedData((shared) => {
       setGlobalCategories(shared.categories);
       setGlobalCategoryOrder(shared.categoryOrder);
@@ -5235,11 +5267,9 @@ export default function App() {
 
         unsubUserSelf = listenToCurrentUser(currentUser.username, (updatedUser) => {
           if (updatedUser) {
-            setCurrentUser(updatedUser);
-            localStorage.setItem('artisan_user', JSON.stringify(updatedUser));
+            setCurrentUser(sanitizeUserAccount(updatedUser));
             setLastSyncedAt(new Date());
           } else {
-            // User document was purged on server in real-time
             if (typeof navigator !== 'undefined' && navigator.onLine) {
               handleUserRemovedByServer();
             }
@@ -5388,9 +5418,7 @@ export default function App() {
         }
       };
       saveUserAccount(updatedUser).catch(err => console.error("Firestore user library sync error", err));
-      // Also update local state for fast feedback
       setCurrentUser(updatedUser);
-      localStorage.setItem('artisan_user', JSON.stringify(updatedUser));
     } else {
       saveSharedLibrary(newLibrary, newCategoryOrder).catch(err => console.error("Firestore sync error", err));
     }
@@ -5407,9 +5435,7 @@ export default function App() {
         }
       };
       saveUserAccount(updatedUser).catch(err => console.error("Firestore user categories sync error", err));
-      // Also update local state for fast feedback
       setCurrentUser(updatedUser);
-      localStorage.setItem('artisan_user', JSON.stringify(updatedUser));
     } else {
       saveSharedCategories(newCategories).catch(err => console.error("Firestore sync error", err));
     }
@@ -5435,9 +5461,7 @@ export default function App() {
         }
       };
       saveUserAccount(updatedUser).catch(err => console.error("Firestore user library sync error", err));
-      // Also update local state for fast feedback
       setCurrentUser(updatedUser);
-      localStorage.setItem('artisan_user', JSON.stringify(updatedUser));
     } else {
       saveSharedCategories(newCategories).catch(err => console.error("Firestore sync error", err));
       saveSharedLibrary(newLibrary, newCategoryOrder).catch(err => console.error("Firestore sync error", err));
@@ -5472,8 +5496,7 @@ export default function App() {
       holidayManagement: newSettings.holidayManagement !== undefined ? newSettings.holidayManagement : globalSettings.holidayManagement,
       engineeringTeamLists: newSettings.engineeringTeamLists !== undefined ? newSettings.engineeringTeamLists : (globalSettings.engineeringTeamLists || []),
     };
-    
-    // We update local globalSettings state first for snappy UI, and save to Firestore
+
     setGlobalSettings(globalToSave);
     saveSharedSettings(globalToSave).catch(err => console.error("Firestore global settings sync error", err));
 
@@ -5496,9 +5519,7 @@ export default function App() {
 
       try {
         await saveUserAccount(updatedUser);
-        // Also update local state for fast feedback
         setCurrentUser(updatedUser);
-        localStorage.setItem('artisan_user', JSON.stringify(updatedUser));
       } catch (err) {
         console.error("Firestore user profile sync error", err);
       }
@@ -5575,7 +5596,7 @@ export default function App() {
     }
   };
 
-  // --- ACCOUNT OPERATIONS FOR ADMIN ---
+  // --- ACCOUNT OPERATIONS FOR ADMIN (SERVER-SIDE HASHING & VERIFICATION) ---
   const handleCreateAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (checkReadOnlyAndBlock('建立帳戶')) return;
@@ -5591,25 +5612,32 @@ export default function App() {
       setAccountActionError('此帳號已存在於雲端資料庫');
       return;
     }
-    
-    const newAccount = {
-      username: newAccUsername.trim(),
-      password: newAccPassword,
-      role: newAccRole,
-      department: newAccDepartment,
-      displayName: newAccDisplayName || newAccUsername.trim(),
-      createdAt: new Date().toISOString()
-    };
-    
+
     try {
-      await saveUserAccount(newAccount);
+      const res = await authFetch('/api/accounts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: newAccUsername.trim(),
+          password: newAccPassword,
+          role: newAccRole,
+          department: newAccDepartment,
+          displayName: newAccDisplayName || newAccUsername.trim(),
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setAccountActionError(data?.message || '建立帳戶失敗');
+        return;
+      }
+
       setNewAccUsername('');
       setNewAccPassword('');
       setNewAccDisplayName('');
       setNewAccDepartment('admin');
-      setNotification({ message: '雲端帳戶建立成功！', type: 'success' });
+      setNotification({ message: '雲端帳戶建立成功（密碼已於伺服器端安全雜湊）！', type: 'success' });
     } catch (err) {
-      console.error("Error creating Firestore user", err);
+      console.error("Error creating user via server API", err);
       setAccountActionError('雲端資料庫同步失敗，請確認網路連線');
     }
   };
@@ -5661,18 +5689,18 @@ export default function App() {
     const eventIdsToDelete = purgeEvents ? modalTargetUserEvents.map(e => e.id) : [];
 
     try {
-      // 1. Optimistic UI updates
+      const res = await authFetch(`/api/accounts/${encodeURIComponent(target.username)}`, {
+        method: 'DELETE'
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.message || '刪除帳戶失敗');
+      }
+
       setAccountsList(prev => prev.filter(u => u.username.toLowerCase() !== target.username.toLowerCase()));
       if (purgeEvents && eventIdsToDelete.length > 0) {
         const idSet = new Set(eventIdsToDelete);
         setCalendarEvents(prev => prev.filter(e => !idSet.has(e.id)));
-      }
-
-      // 2. Delete user account from Firestore
-      await deleteUserAccount(target.username);
-
-      // 3. Delete calendar events if chosen
-      if (purgeEvents && eventIdsToDelete.length > 0) {
         await deleteMultipleCalendarEventsFromFirestore(eventIdsToDelete);
       }
 
@@ -5695,30 +5723,6 @@ export default function App() {
     }
   };
 
-  const handleUpdatePassword = async (targetUser: string, newPass: string) => {
-    if (!newPass) return;
-    if (checkReadOnlyAndBlock('修改密碼')) return;
-
-    const matchedUser = accountsList.find(a => a.username.toLowerCase() === targetUser.toLowerCase());
-    if (!matchedUser) {
-      setNotification({ message: '找不到對應的雲端帳戶！', type: 'error' });
-      return;
-    }
-
-    const updatedUser = {
-      ...matchedUser,
-      password: newPass
-    };
-
-    try {
-      await saveUserAccount(updatedUser);
-      setNotification({ message: '雲端密碼已成功更新！', type: 'success' });
-    } catch (err) {
-      console.error("Error updating Firestore user password", err);
-      setNotification({ message: '雲端更新密碼失敗，請確認網路連線', type: 'error' });
-    }
-  };
-
   const handleUpdateAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (checkReadOnlyAndBlock('更新帳戶')) return;
@@ -5733,35 +5737,89 @@ export default function App() {
     const targetUser = editingAccount.username;
     const userLower = targetUser.toLowerCase();
 
-    // Prevent demoting protected admins
     if ((userLower === 'whlee' || userLower === 'king' || userLower === 'mat') && editAccRole !== 'admin') {
       setAccountActionError('無法變更系統預設管理員之最高權限角色！');
       return;
     }
 
-    // Prevent demoting current user if they are admin
     if (userLower === currentUser?.username.toLowerCase() && editAccRole !== 'admin') {
       setAccountActionError('您不能將自己的管理員角色降級為員工！');
       return;
     }
 
-    const updatedUser = {
-      ...editingAccount,
-      displayName: editAccDisplayName.trim(),
-      role: editAccRole,
-      department: editAccDepartment,
-      // If a password is provided, update it, otherwise keep old password
-      password: editAccPassword ? editAccPassword : editingAccount.password
-    };
-
     try {
-      await saveUserAccount(updatedUser);
+      const res = await authFetch(`/api/accounts/${encodeURIComponent(targetUser)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          displayName: editAccDisplayName.trim(),
+          role: editAccRole,
+          department: editAccDepartment,
+          password: editAccPassword ? editAccPassword : undefined
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setAccountActionError(data?.message || '雲端資料庫更新失敗');
+        return;
+      }
+
       setEditingAccount(null);
       setEditAccPassword('');
       setNotification({ message: `帳戶「${targetUser}」更新成功！`, type: 'success' });
     } catch (err) {
-      console.error("Error updating Firestore user", err);
+      console.error("Error updating user via server API", err);
       setAccountActionError('雲端資料庫更新失敗，請確認網路連線');
+    }
+  };
+
+  const handleSetupInitialAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSetupError(null);
+
+    if (!setupUsername.trim() || !setupPassword) {
+      setSetupError('請輸入管理員帳號與密碼');
+      return;
+    }
+    if (setupPassword.length < 6) {
+      setSetupError('管理員密碼長度至少需 6 個字元');
+      return;
+    }
+    if (setupPassword !== setupConfirmPassword) {
+      setSetupError('兩次輸入的密碼不一致');
+      return;
+    }
+
+    setSetupLoading(true);
+    try {
+      const res = await fetch('/api/auth/setup-admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: setupUsername.trim().toLowerCase(),
+          password: setupPassword,
+          displayName: setupDisplayName.trim() || `管理員 ${setupUsername.trim()}`
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success || !data?.token || !data?.user) {
+        setSetupError(data?.message || '初始化管理員失敗');
+        return;
+      }
+
+      clearLegacyBrowserAuthStorage();
+      setNeedsAdminSetup(false);
+      setAuthToken(data.token);
+      setSessionToken(data.token);
+      setCurrentUser(sanitizeUserAccount(data.user));
+      setSetupPassword('');
+      setSetupConfirmPassword('');
+      setNotification({ message: `管理員帳號設定完成！歡迎回來，${data.user.displayName}。`, type: 'success' });
+    } catch (err) {
+      console.error('Admin setup error:', err);
+      setSetupError('無法連線至伺服器完成初始化設定');
+    } finally {
+      setSetupLoading(false);
     }
   };
 
@@ -5769,25 +5827,7 @@ export default function App() {
     e.preventDefault();
     setLoginError(null);
 
-    // 1. Attack Detection Check: Honeypot Trap (機器人蜜罐防護)
-    if (honeypotValue && honeypotValue.trim() !== '') {
-      console.warn('[Security Guard] Honeypot trap triggered! Automated bot attempt blocked.');
-      // Instantly lock out to neutralize the bot
-      const lockoutTime = Date.now() + LOGIN_LOCKOUT_DURATION_MS;
-      try {
-        localStorage.setItem(LOGIN_SECURITY_STORAGE_KEY, JSON.stringify({
-          failedAttempts: LOGIN_MAX_FAILED_ATTEMPTS,
-          lockoutUntil: lockoutTime,
-          lastAttemptTime: Date.now()
-        }));
-      } catch (err) {}
-      setFailedAttemptsCount(LOGIN_MAX_FAILED_ATTEMPTS);
-      setLockoutRemainingSeconds(600);
-      setLoginError('⚠️ 系統偵測到自動化機器人惡意操作 (Bot Attack Detected)！基於資訊安全，已啟動防禦機制鎖定登入。');
-      return;
-    }
-
-    // 2. Lockout Gatekeeper (檢查是否處於10分鐘鎖定期間)
+    // 1. Lockout Gatekeeper
     if (lockoutRemainingSeconds > 0) {
       const minutes = Math.floor(lockoutRemainingSeconds / 60);
       const seconds = lockoutRemainingSeconds % 60;
@@ -5796,7 +5836,7 @@ export default function App() {
       return;
     }
 
-    // 3. Attack Detection: Rapid-fire burst throttling (防高頻撞庫爆破)
+    // 3. Rapid-fire burst throttling
     const now = Date.now();
     if (now - lastLoginAttemptTimestampRef.current < 1200) {
       setLoginError('⚠️ 操作過於頻繁！為防範撞庫攻擊，兩次提交請間隔至少 1.5 秒。');
@@ -5813,38 +5853,39 @@ export default function App() {
 
     try {
       const normalizedUsername = loginUsername.trim().toLowerCase();
-      
-      // Artificial jitter to mitigate timing attacks (防時間差枚舉攻擊)
-      const startTime = Date.now();
-      const user = await authenticateFirestoreUser(normalizedUsername, loginPassword);
-      const elapsed = Date.now() - startTime;
-      if (elapsed < 350) {
-        await new Promise(resolve => setTimeout(resolve, 350 - elapsed));
-      }
-      
-      if (user) {
-        // Successful login: Clear all failed attempts & security records
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: normalizedUsername,
+          password: loginPassword
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (res.ok && data?.success && data?.token && data?.user) {
         try {
           localStorage.removeItem(LOGIN_SECURITY_STORAGE_KEY);
         } catch (storageErr) {}
+        clearLegacyBrowserAuthStorage();
         setFailedAttemptsCount(0);
         setLockoutRemainingSeconds(0);
 
-        localStorage.setItem('artisan_token', user.username);
-        localStorage.setItem('artisan_user', JSON.stringify(user));
-        setSessionToken(user.username);
-        setCurrentUser(user);
-        
+        const sanitizedUser = sanitizeUserAccount(data.user);
+        setAuthToken(data.token);
+        setSessionToken(data.token);
+        setCurrentUser(sanitizedUser);
+
         setLoginUsername('');
         setLoginPassword('');
-        setNotification({ message: `登入成功！歡迎回來，${user.displayName}。`, type: 'success' });
+        setNotification({ message: `登入成功！歡迎回來，${sanitizedUser.displayName}。`, type: 'success' });
       } else {
-        // Failed attempt: Increment counter
-        const nextAttempts = failedAttemptsCount + 1;
+        const nextAttempts = typeof data?.failedAttempts === 'number' ? data.failedAttempts : failedAttemptsCount + 1;
         setFailedAttemptsCount(nextAttempts);
 
-        if (nextAttempts >= LOGIN_MAX_FAILED_ATTEMPTS) {
-          const lockoutTime = Date.now() + LOGIN_LOCKOUT_DURATION_MS;
+        if (data?.locked || res.status === 429 || nextAttempts >= LOGIN_MAX_FAILED_ATTEMPTS) {
+          const lockSec = typeof data?.remainingSeconds === 'number' && data.remainingSeconds > 0 ? data.remainingSeconds : 600;
+          const lockoutTime = Date.now() + lockSec * 1000;
           try {
             localStorage.setItem(LOGIN_SECURITY_STORAGE_KEY, JSON.stringify({
               failedAttempts: nextAttempts,
@@ -5852,7 +5893,7 @@ export default function App() {
               lastAttemptTime: Date.now()
             }));
           } catch (storageErr) {}
-          setLockoutRemainingSeconds(600);
+          setLockoutRemainingSeconds(lockSec);
           setLoginError(`🚫 密碼已連續錯誤 ${LOGIN_MAX_FAILED_ATTEMPTS} 次！為防範暴力密碼破解攻擊，系統已暫時鎖定登入功能 10 分鐘。`);
         } else {
           const remaining = LOGIN_MAX_FAILED_ATTEMPTS - nextAttempts;
@@ -5863,56 +5904,25 @@ export default function App() {
               lastAttemptTime: Date.now()
             }));
           } catch (storageErr) {}
-          setLoginError(`登入失敗，帳號或密碼錯誤。（剩餘 ${remaining} 次嘗試機會，連續 ${LOGIN_MAX_FAILED_ATTEMPTS} 次錯誤將鎖定登入 10 分鐘）`);
+          setLoginError(`${data?.message || '登入失敗，帳號或密碼錯誤'}。（剩餘 ${remaining} 次嘗試機會，連續 ${LOGIN_MAX_FAILED_ATTEMPTS} 次錯誤將鎖定登入 10 分鐘）`);
         }
       }
     } catch (err) {
-      console.error("Firebase login error", err);
-      const nextAttempts = failedAttemptsCount + 1;
-      setFailedAttemptsCount(nextAttempts);
-
-      if (nextAttempts >= LOGIN_MAX_FAILED_ATTEMPTS) {
-        const lockoutTime = Date.now() + LOGIN_LOCKOUT_DURATION_MS;
-        try {
-          localStorage.setItem(LOGIN_SECURITY_STORAGE_KEY, JSON.stringify({
-            failedAttempts: nextAttempts,
-            lockoutUntil: lockoutTime,
-            lastAttemptTime: Date.now()
-          }));
-        } catch (storageErr) {}
-        setLockoutRemainingSeconds(600);
-        setLoginError(`🚫 登入失敗已達 ${LOGIN_MAX_FAILED_ATTEMPTS} 次！系統已鎖定 10 分鐘以維護帳戶安全。`);
-      } else {
-        const remaining = LOGIN_MAX_FAILED_ATTEMPTS - nextAttempts;
-        setLoginError(`系統登入時發生異常或密碼錯誤（剩餘 ${remaining} 次機會，滿 5 次將鎖定 10 分鐘）`);
-      }
+      console.error("Server login error", err);
+      setLoginError('無法連線至登入驗證伺服器，請確認網路連線後重試。');
     } finally {
       setLoginLoading(false);
     }
   };
 
   const handleLogout = () => {
-    localStorage.removeItem('artisan_token');
-    localStorage.removeItem('artisan_user');
+    setAuthToken(null);
+    clearLegacyBrowserAuthStorage();
     setCurrentUser(null);
     setSessionToken(null);
     setQuotations([]);
     setAccountsList([]);
     setNotification({ message: '您已成功登出系統。', type: 'info' });
-  };
-
-  const handleEnterLocalMode = async () => {
-    const localUser = {
-      username: 'whlee',
-      role: 'admin',
-      displayName: '單機調試帳戶'
-    };
-    localStorage.setItem('artisan_token', 'whlee');
-    localStorage.setItem('artisan_user', JSON.stringify(localUser));
-    setCurrentUser(localUser);
-    setSessionToken('whlee');
-    setLoginError(null);
-    setNotification({ message: '已進入單機預覽調試模式', type: 'info' });
   };
 
   // Synchronizes the active editingQuote modifications in memory React state only (offline-friendly, no real-time cloud write during edit)
@@ -10959,7 +10969,7 @@ ${stagesText}${voText}
   const handleDownloadAppTsx = async () => {
     try {
       showToast('正在讀取並準備 App.tsx 原始碼...', 'info');
-      const response = await fetch('/api/download/app-tsx');
+      const response = await authFetch('/api/download/app-tsx');
       if (!response.ok) {
         throw new Error('HTTP ' + response.status);
       }
@@ -11154,7 +11164,6 @@ ${stagesText}${voText}
         }
       };
       setCurrentUser(updatedCurrent);
-      localStorage.setItem('artisan_user', JSON.stringify(updatedCurrent));
 
       showToast(`🎉 成功！已將最新標準細項庫一次性全域更新至全公司 ${successCount} 位人員帳號及雲端共享庫！`, 'success');
     } catch (err) {
@@ -11342,8 +11351,8 @@ ${stagesText}${voText}
       '回復出廠設定',
       '確定要登出並重置本地偏好設定嗎？',
       () => {
-        localStorage.removeItem('artisan_token');
-        localStorage.removeItem('artisan_user');
+        setAuthToken(null);
+        clearLegacyBrowserAuthStorage();
         localStorage.removeItem('artisan_is_dark_mode');
         setCurrentUser(null);
         setSessionToken(null);
@@ -12139,24 +12148,93 @@ ${stagesText}${voText}
           </div>
 
           <div className="p-8 space-y-6">
+            {needsAdminSetup ? (
+              <form onSubmit={handleSetupInitialAdmin} className="space-y-4">
+                <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-1">
+                  <div className="font-bold flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-amber-600" />
+                    <span>首次啟動管理員帳號設定</span>
+                  </div>
+                  <p className="text-2xs text-amber-800 leading-relaxed">
+                    伺服器尚未設定管理員登入密碼。請設定主管理員密碼（將以 scrypt 單向加鹽雜湊儲存於伺服器端，設定後此初始化通道將自動鎖定）。
+                  </p>
+                </div>
+
+                {setupError && (
+                  <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-bold flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                    <span>{setupError}</span>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 tracking-wider uppercase mb-1.5">管理員帳號</label>
+                  <input
+                    type="text"
+                    value={setupUsername}
+                    onChange={(e) => setSetupUsername(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-gray-200 rounded-xl text-sm font-mono focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 tracking-wider uppercase mb-1.5">顯示名稱</label>
+                  <input
+                    type="text"
+                    value={setupDisplayName}
+                    onChange={(e) => setSetupDisplayName(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 tracking-wider uppercase mb-1.5">設定密碼（至少 6 字元）</label>
+                  <input
+                    type="password"
+                    value={setupPassword}
+                    onChange={(e) => setSetupPassword(e.target.value)}
+                    placeholder="請設定高強度密碼"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 tracking-wider uppercase mb-1.5">確認密碼</label>
+                  <input
+                    type="password"
+                    value={setupConfirmPassword}
+                    onChange={(e) => setSetupConfirmPassword(e.target.value)}
+                    placeholder="再次輸入密碼"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+                    required
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={setupLoading}
+                  className="w-full py-3 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl text-sm transition-all shadow-md cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>{setupLoading ? '正在安全初始化...' : '設定並進入系統'}</span>
+                </button>
+              </form>
+            ) : (
             <form onSubmit={handleLogin} className="space-y-5">
-              {/* --- ATTACK DETECTION: HONEYPOT TRAP (隱形蜜罐阻截自動化爬蟲/腳本攻擊) --- */}
-              <div 
-                className="sr-only opacity-0 pointer-events-none select-none" 
-                aria-hidden="true" 
-                style={{ position: 'absolute', left: '-9999px', width: '1px', height: '1px', overflow: 'hidden' }}
-              >
-                <label htmlFor="sys_hp_guard_field">Security Verification (Leave empty)</label>
-                <input
-                  id="sys_hp_guard_field"
-                  type="text"
-                  name="sys_hp_guard_field"
-                  value={honeypotValue}
-                  onChange={(e) => setHoneypotValue(e.target.value)}
-                  tabIndex={-1}
-                  autoComplete="off"
-                />
-              </div>
+              {!hasVaultAdmin && hasEnvAdminPasscode && (
+                <div className="p-3.5 bg-amber-50 border border-amber-200 text-amber-900 rounded-xl text-xs leading-relaxed space-y-1">
+                  <div className="font-bold flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>初次加密登入引導</span>
+                  </div>
+                  <p className="text-2xs text-amber-800">
+                    雲端憑證保險庫尚未建立員工密碼。請先以主管理員帳號 <span className="font-mono font-bold">whlee</span> 及環境密鑰 <span className="font-mono font-bold">ADMIN_PASSCODE</span> 登入，隨後可於「系統設定 → 帳號管理」為自己及同事重設密碼。
+                  </p>
+                </div>
+              )}
 
               {/* --- 10-MINUTE LOCKOUT ACTIVE BANNER (連續錯誤 5 次鎖定 10 分鐘) --- */}
               {lockoutRemainingSeconds > 0 ? (
@@ -12290,6 +12368,7 @@ ${stagesText}${voText}
                 )}
               </button>
             </form>
+            )}
 
             {/* --- SECURITY BADGE FOOTER --- */}
             <div className="pt-2 border-t border-slate-100 flex items-center justify-center gap-2 text-2xs text-slate-400">
@@ -21732,8 +21811,9 @@ ${stagesText}${voText}
                                                   const allPerms: Record<string, boolean> = {};
                                                   PERMISSION_PAGE_ITEMS.forEach(p => allPerms[p.key] = true);
                                                   PERMISSION_FEAT_ITEMS.forEach(p => allPerms[p.key] = true);
-                                                  saveUserAccount({ ...acc, permissions: { ...(acc.permissions || {}), ...allPerms } });
-                                                  showToast(`已為 @${acc.username} 開啟全部權限`);
+                                                  updateAccountPermissionsViaApi(acc.username, { ...(acc.permissions || {}), ...allPerms })
+                                                    .then(() => showToast(`已為 @${acc.username} 開啟全部權限`))
+                                                    .catch(() => showToast('更新權限失敗', 'error'));
                                                 }}
                                                 className="p-1 text-emerald-600 hover:bg-emerald-50 rounded text-2xs font-bold cursor-pointer"
                                                 title="此員全開"
@@ -21746,8 +21826,9 @@ ${stagesText}${voText}
                                                   const noPerms: Record<string, boolean> = {};
                                                   PERMISSION_PAGE_ITEMS.forEach(p => noPerms[p.key] = false);
                                                   PERMISSION_FEAT_ITEMS.forEach(p => noPerms[p.key] = false);
-                                                  saveUserAccount({ ...acc, permissions: { ...(acc.permissions || {}), ...noPerms } });
-                                                  showToast(`已為 @${acc.username} 關閉全部權限`);
+                                                  updateAccountPermissionsViaApi(acc.username, { ...(acc.permissions || {}), ...noPerms })
+                                                    .then(() => showToast(`已為 @${acc.username} 關閉全部權限`))
+                                                    .catch(() => showToast('更新權限失敗', 'error'));
                                                 }}
                                                 className="p-1 text-rose-600 hover:bg-rose-50 rounded text-2xs font-bold cursor-pointer"
                                                 title="此員全關"
@@ -21837,8 +21918,9 @@ ${stagesText}${voText}
                                       onClick={() => {
                                         const update: Record<string, boolean> = {};
                                         PERMISSION_PAGE_ITEMS.forEach(p => update[p.key] = true);
-                                        saveUserAccount({ ...selectedUser, permissions: { ...(selectedUser.permissions || {}), ...update } });
-                                        showToast('已開啟所有主要分頁存取權');
+                                        updateAccountPermissionsViaApi(selectedUser.username, { ...(selectedUser.permissions || {}), ...update })
+                                          .then(() => showToast('已開啟所有主要分頁存取權'))
+                                          .catch(() => showToast('更新權限失敗', 'error'));
                                       }}
                                       className="text-amber-700 hover:underline px-1 py-0.5 cursor-pointer"
                                     >
@@ -21850,8 +21932,9 @@ ${stagesText}${voText}
                                       onClick={() => {
                                         const update: Record<string, boolean> = {};
                                         PERMISSION_PAGE_ITEMS.forEach(p => update[p.key] = false);
-                                        saveUserAccount({ ...selectedUser, permissions: { ...(selectedUser.permissions || {}), ...update } });
-                                        showToast('已關閉所有主要分頁存取權');
+                                        updateAccountPermissionsViaApi(selectedUser.username, { ...(selectedUser.permissions || {}), ...update })
+                                          .then(() => showToast('已關閉所有主要分頁存取權'))
+                                          .catch(() => showToast('更新權限失敗', 'error'));
                                       }}
                                       className="text-gray-500 hover:text-rose-600 px-1 py-0.5 cursor-pointer"
                                     >
@@ -21901,8 +21984,9 @@ ${stagesText}${voText}
                                       onClick={() => {
                                         const update: Record<string, boolean> = {};
                                         PERMISSION_FEAT_ITEMS.forEach(p => update[p.key] = true);
-                                        saveUserAccount({ ...selectedUser, permissions: { ...(selectedUser.permissions || {}), ...update } });
-                                        showToast('已開啟所有核心功能執行權');
+                                        updateAccountPermissionsViaApi(selectedUser.username, { ...(selectedUser.permissions || {}), ...update })
+                                          .then(() => showToast('已開啟所有核心功能執行權'))
+                                          .catch(() => showToast('更新權限失敗', 'error'));
                                       }}
                                       className="text-emerald-700 hover:underline px-1 py-0.5 cursor-pointer"
                                     >
@@ -21914,8 +21998,9 @@ ${stagesText}${voText}
                                       onClick={() => {
                                         const update: Record<string, boolean> = {};
                                         PERMISSION_FEAT_ITEMS.forEach(p => update[p.key] = false);
-                                        saveUserAccount({ ...selectedUser, permissions: { ...(selectedUser.permissions || {}), ...update } });
-                                        showToast('已關閉所有核心功能執行權');
+                                        updateAccountPermissionsViaApi(selectedUser.username, { ...(selectedUser.permissions || {}), ...update })
+                                          .then(() => showToast('已關閉所有核心功能執行權'))
+                                          .catch(() => showToast('更新權限失敗', 'error'));
                                       }}
                                       className="text-gray-500 hover:text-rose-600 px-1 py-0.5 cursor-pointer"
                                     >

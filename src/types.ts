@@ -221,7 +221,6 @@ export interface UserProfile {
 
 export interface UserAccount {
   username: string;
-  password?: string; // Encrypted or plain for simple auth on this secure applet
   role: UserRole;
   displayName: string;
   createdAt: string;

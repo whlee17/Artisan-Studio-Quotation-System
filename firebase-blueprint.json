@@ -2,16 +2,28 @@
   "entities": {
     "UserAccount": {
       "title": "UserAccount",
-      "description": "User accounts with roles",
+      "description": "User accounts with roles (credentials isolated on server)",
       "type": "object",
       "properties": {
         "username": { "type": "string" },
-        "password": { "type": "string" },
         "role": { "type": "string", "enum": ["admin", "staff", "user"] },
         "displayName": { "type": "string" },
+        "department": { "type": "string" },
         "createdAt": { "type": "string" }
       },
       "required": ["username", "role", "displayName"]
+    },
+    "AuthVaultEntry": {
+      "title": "AuthVaultEntry",
+      "description": "AES-256-GCM encrypted credential ciphertext record managed by backend server",
+      "type": "object",
+      "properties": {
+        "v": { "type": "integer" },
+        "iv": { "type": "string", "minLength": 16, "maxLength": 64 },
+        "tag": { "type": "string", "minLength": 16, "maxLength": 64 },
+        "payload": { "type": "string", "minLength": 1, "maxLength": 4096 }
+      },
+      "required": ["v", "iv", "tag", "payload"]
     },
     "Quotation": {
       "title": "Quotation",
@@ -156,6 +168,10 @@
     "/users/{userId}": {
       "schema": "UserAccount",
       "description": "Collection of platform user accounts"
+    },
+    "/auth_vault/{userId}": {
+      "schema": "AuthVaultEntry",
+      "description": "AES-256-GCM encrypted server credential records (no plaintext or raw hashes)"
     },
     "/quotations/{quoteId}": {
       "schema": "Quotation",

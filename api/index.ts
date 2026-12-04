@@ -1,18 +1,40 @@
 import express from 'express';
-import { 
-  getVapidPublicKey, 
-  savePushSubscription, 
-  deletePushSubscription, 
-  sendMorningPushToAllSubscribers 
+import crypto from 'crypto';
+import {
+  getVapidPublicKey,
+  savePushSubscription,
+  deletePushSubscription,
+  sendMorningPushToAllSubscribers
 } from '../src/lib/pushService';
+import {
+  claimInitialAdmin,
+  clearFailedLoginAttempts,
+  createAccountSecure,
+  deleteAccountSecure,
+  findCredentialAccount,
+  getAuthSetupStatus,
+  getLoginAttemptStatus,
+  listAccountsSanitized,
+  loadServerDB,
+  recordFailedLoginAttempt,
+  resolveVerifiedUserFromToken,
+  sanitizeUserForClient,
+  sanitizeUserForDirectory,
+  updateAccountSecure,
+  verifyPassword,
+  verifyUserCredentialsAndIssueSession,
+} from '../src/lib/authServer';
+import { db, sanitizeObject } from '../src/lib/firebase';
+import { doc, updateDoc } from 'firebase/firestore';
+import { UserAccount } from '../src/types';
 
 const app = express();
 app.use(express.json());
 
 // Anti-DDoS / Rate Limiting Middleware (IP Sliding Window)
 const requestCounts = new Map<string, { count: number; resetAt: number }>();
-const RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1 minute
-const MAX_REQUESTS_PER_WINDOW = 120; // max 120 requests per minute per IP
+const RATE_LIMIT_WINDOW_MS = 60 * 1000;
+const MAX_REQUESTS_PER_WINDOW = 120;
 
 app.use((req, res, next) => {
   const ip = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.socket.remoteAddress || 'unknown';
@@ -26,12 +48,11 @@ app.use((req, res, next) => {
     if (record.count > MAX_REQUESTS_PER_WINDOW) {
       return res.status(429).json({
         success: false,
-        message: '請求過於頻繁 (Rate limit exceeded)，為防止惡意攻擊，系統已暫時限制請求。請稍候重試。'
+        message: '請求過於頻繁 (Rate limit exceeded)，系統已暫時限制請求。請稍候重試。'
       });
     }
   }
 
-  // Periodic cleanup to avoid memory leaks
   if (requestCounts.size > 10000) {
     for (const [key, val] of requestCounts.entries()) {
       if (now > val.resetAt) requestCounts.delete(key);
@@ -41,24 +62,287 @@ app.use((req, res, next) => {
   next();
 });
 
-// Enable CORS for Vercel & cross-origin previews
+// Strict Same-Origin / Configured App-Origin CORS (never wildcard * on authenticated routes)
 app.use((req, res, next) => {
-  res.header('Access-Control-Allow-Origin', '*');
-  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  const origin = req.headers.origin;
+  const host = req.headers['x-forwarded-host'] || req.headers.host;
+  const allowedAppUrl = (process.env.APP_URL || '').trim();
+  const isAllowedOrigin =
+    Boolean(origin) &&
+    ((host && (origin === `https://${host}` || origin === `http://${host}`)) ||
+      (allowedAppUrl && origin === allowedAppUrl));
+
+  if (isAllowedOrigin && origin) {
+    res.header('Access-Control-Allow-Origin', origin);
+    res.header('Vary', 'Origin');
+    res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  }
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
   }
   next();
 });
 
+const authenticateUser = async (req: express.Request, res: express.Response, next: express.NextFunction) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return res.status(401).json({ success: false, message: '未登入或無權存取，請先登入。' });
+  }
+  const token = authHeader.slice('Bearer '.length).trim();
+  const user = await resolveVerifiedUserFromToken(token);
+  if (!user) {
+    return res.status(401).json({ success: false, message: '登入憑證無效或已過期，請重新登入。' });
+  }
+  (req as any).user = user;
+  next();
+};
+
+const requireAdmin = (req: express.Request, res: express.Response, next: express.NextFunction) => {
+  const user = (req as any).user as UserAccount | undefined;
+  if (!user || user.role !== 'admin') {
+    return res.status(403).json({ success: false, message: '無管理員權限' });
+  }
+  next();
+};
+
+const isProtectedAdminUsername = (username: string): boolean => {
+  const norm = username.trim().toLowerCase();
+  return norm === 'whlee' || norm === 'king' || norm === 'mat';
+};
+
 // Health check
-app.get('/api/health', (req, res) => {
+app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', time: new Date().toISOString(), platform: 'vercel-serverless' });
 });
 
-// 1. Get VAPID public key
-app.get('/api/push/vapid-public-key', (req, res) => {
+// Auth Endpoints
+app.get('/api/auth/setup-status', async (_req, res) => {
+  try {
+    const status = await getAuthSetupStatus();
+    res.json({ success: true, ...status });
+  } catch (err: any) {
+    res.status(500).json({ success: false, needsAdminSetup: false, message: err?.message || '檢查系統狀態失敗' });
+  }
+});
+
+app.post('/api/auth/setup-admin', async (req, res) => {
+  try {
+    const { username, password, displayName } = req.body || {};
+    if (typeof username !== 'string' || typeof password !== 'string') {
+      return res.status(400).json({ success: false, message: '請提供有效的管理員帳號與密碼' });
+    }
+    const result = await claimInitialAdmin(username, password, typeof displayName === 'string' ? displayName : undefined);
+    res.json({ success: true, token: result.token, user: result.user });
+  } catch (err: any) {
+    const msg = err?.message || '管理員初始化失敗';
+    res.status(msg.includes('已完成初始化') ? 409 : 400).json({ success: false, message: msg });
+  }
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  const { username, password } = req.body || {};
+  if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password) {
+    return res.status(400).json({ success: false, message: '請輸入帳號與密碼' });
+  }
+
+  const ip = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.socket.remoteAddress || 'unknown';
+  const normUsername = username.trim().toLowerCase();
+  const attemptKey = `${ip}::${normUsername}`;
+  const attemptStatus = getLoginAttemptStatus(attemptKey);
+  if (attemptStatus.locked) {
+    return res.status(429).json({
+      success: false,
+      locked: true,
+      remainingSeconds: attemptStatus.remainingSeconds,
+      failedAttempts: attemptStatus.failedAttempts,
+      message: `帳號已暫時鎖定，請於 ${attemptStatus.remainingSeconds} 秒後再試。`
+    });
+  }
+
+  const startedAt = Date.now();
+  try {
+    const session = await verifyUserCredentialsAndIssueSession(normUsername, password);
+    const elapsed = Date.now() - startedAt;
+    if (elapsed < 300) {
+      await new Promise((r) => setTimeout(r, 300 - elapsed));
+    }
+
+    if (!session) {
+      const failState = recordFailedLoginAttempt(attemptKey);
+      return res.status(failState.locked ? 429 : 401).json({
+        success: false,
+        locked: failState.locked,
+        remainingSeconds: failState.remainingSeconds,
+        failedAttempts: failState.failedAttempts,
+        message: failState.locked ? '密碼錯誤次數過多，已鎖定登入 10 分鐘。' : '帳號或密碼不正確'
+      });
+    }
+
+    clearFailedLoginAttempts(attemptKey);
+    res.json({ success: true, token: session.token, user: session.user });
+  } catch (err: any) {
+    res.status(500).json({ success: false, message: '登入驗證時發生伺服器錯誤' });
+  }
+});
+
+app.get('/api/auth/me', authenticateUser, (req, res) => {
+  res.json({ success: true, user: sanitizeUserForClient((req as any).user) });
+});
+
+app.get('/api/users/directory', authenticateUser, async (_req, res) => {
+  try {
+    const accounts = await listAccountsSanitized();
+    res.json({ success: true, users: accounts.map(sanitizeUserForDirectory) });
+  } catch (err: any) {
+    res.status(500).json({ success: false, message: err?.message || '讀取用戶名單失敗' });
+  }
+});
+
+app.put('/api/users/me/profile', authenticateUser, async (req, res) => {
+  try {
+    const user = (req as any).user as UserAccount;
+    const incomingProfile = req.body?.profile;
+    if (!incomingProfile || typeof incomingProfile !== 'object' || Array.isArray(incomingProfile)) {
+      return res.status(400).json({ success: false, message: '無效的個人設定格式' });
+    }
+    const mergedProfile = sanitizeObject({ ...(user.profile || {}), ...incomingProfile });
+    await updateDoc(doc(db, 'users', user.username.trim().toLowerCase()), { profile: mergedProfile });
+    res.json({ success: true, user: sanitizeUserForClient({ ...user, profile: mergedProfile }) });
+  } catch (err: any) {
+    res.status(500).json({ success: false, message: err?.message || '更新個人設定失敗' });
+  }
+});
+
+app.get('/api/accounts', authenticateUser, requireAdmin, async (_req, res) => {
+  try {
+    const accounts = await listAccountsSanitized();
+    res.json({ success: true, accounts });
+  } catch (err: any) {
+    res.status(500).json({ success: false, message: err?.message || '讀取帳戶列表失敗' });
+  }
+});
+
+app.post('/api/accounts', authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const { username, password, role, displayName, department } = req.body || {};
+    if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password) {
+      return res.status(400).json({ success: false, message: '缺少必要欄位' });
+    }
+    const account = await createAccountSecure({
+      username,
+      password,
+      role: role === 'admin' ? 'admin' : 'staff',
+      displayName: typeof displayName === 'string' ? displayName : undefined,
+      department: typeof department === 'string' ? department : undefined,
+    });
+    res.json({ success: true, account, message: '帳號建立成功' });
+  } catch (err: any) {
+    res.status(400).json({ success: false, message: err?.message || '建立帳號失敗' });
+  }
+});
+
+app.put('/api/accounts/:username', authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const targetUsername = req.params.username;
+    const actor = (req as any).user as UserAccount;
+    const { password, role, displayName, department, permissions } = req.body || {};
+
+    if (
+      targetUsername.trim().toLowerCase() === actor.username.trim().toLowerCase() &&
+      role !== undefined &&
+      role !== 'admin'
+    ) {
+      return res.status(400).json({ success: false, message: '您不能將自己的管理員角色降級為員工！' });
+    }
+
+    const updated = await updateAccountSecure(targetUsername, {
+      password: typeof password === 'string' && password.length > 0 ? password : undefined,
+      role: role === 'admin' || role === 'staff' ? role : undefined,
+      displayName: typeof displayName === 'string' ? displayName : undefined,
+      department: typeof department === 'string' ? department : undefined,
+      permissions: permissions && typeof permissions === 'object' && !Array.isArray(permissions) ? permissions : undefined,
+    });
+    res.json({ success: true, account: updated, message: '帳號更新成功' });
+  } catch (err: any) {
+    res.status(400).json({ success: false, message: err?.message || '更新帳號失敗' });
+  }
+});
+
+app.post('/api/accounts/:username/password', authenticateUser, async (req, res) => {
+  try {
+    const actor = (req as any).user as UserAccount;
+    const targetUsername = req.params.username;
+    const { currentPassword, newPassword } = req.body || {};
+    const isSelf = actor.username.trim().toLowerCase() === targetUsername.trim().toLowerCase();
+    const isAdmin = actor.role === 'admin';
+    if (!isAdmin && !isSelf) {
+      return res.status(403).json({ success: false, message: '無權修改他人密碼' });
+    }
+    if (typeof newPassword !== 'string' || newPassword.length < 4) {
+      return res.status(400).json({ success: false, message: '新密碼長度至少需 4 個字元' });
+    }
+    if (!isAdmin) {
+      if (typeof currentPassword !== 'string' || !currentPassword) {
+        return res.status(400).json({ success: false, message: '請輸入目前密碼' });
+      }
+      const acc = await findCredentialAccount(targetUsername);
+      if (!acc || !verifyPassword(currentPassword, acc.passwordHash)) {
+        return res.status(401).json({ success: false, message: '目前密碼不正確' });
+      }
+    }
+    await updateAccountSecure(targetUsername, { password: newPassword });
+    res.json({ success: true, message: '密碼已安全更新' });
+  } catch (err: any) {
+    res.status(400).json({ success: false, message: err?.message || '更新密碼失敗' });
+  }
+});
+
+app.put('/api/accounts/:username/permissions', authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const targetUsername = req.params.username;
+    if (isProtectedAdminUsername(targetUsername)) {
+      return res.status(400).json({ success: false, message: '超級管理員權限不可被更改' });
+    }
+    const permissions = req.body?.permissions;
+    if (!permissions || typeof permissions !== 'object' || Array.isArray(permissions)) {
+      return res.status(400).json({ success: false, message: '無效的權限格式' });
+    }
+    const updated = await updateAccountSecure(targetUsername, { permissions });
+    res.json({ success: true, account: updated });
+  } catch (err: any) {
+    res.status(400).json({ success: false, message: err?.message || '更新權限失敗' });
+  }
+});
+
+app.post('/api/accounts/batch-permissions', authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const updates = req.body?.updates;
+    if (!Array.isArray(updates)) {
+      return res.status(400).json({ success: false, message: '無效的批量權限資料' });
+    }
+    for (const item of updates) {
+      if (!item || typeof item.username !== 'string' || isProtectedAdminUsername(item.username)) continue;
+      if (!item.permissions || typeof item.permissions !== 'object') continue;
+      await updateAccountSecure(item.username, { permissions: item.permissions });
+    }
+    res.json({ success: true, message: '批量權限更新完成' });
+  } catch (err: any) {
+    res.status(400).json({ success: false, message: err?.message || '批量更新權限失敗' });
+  }
+});
+
+app.delete('/api/accounts/:username', authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    await deleteAccountSecure(req.params.username);
+    res.json({ success: true, message: '帳號刪除成功' });
+  } catch (err: any) {
+    res.status(400).json({ success: false, message: err?.message || '刪除帳號失敗' });
+  }
+});
+
+// Push Endpoints
+app.get('/api/push/vapid-public-key', (_req, res) => {
   try {
     const publicKey = getVapidPublicKey();
     res.json({ success: true, publicKey });
@@ -67,19 +351,19 @@ app.get('/api/push/vapid-public-key', (req, res) => {
   }
 });
 
-// 2. Register / Update device push subscription
-app.post('/api/push/subscribe', async (req, res) => {
+app.post('/api/push/subscribe', authenticateUser, async (req, res) => {
   try {
-    const { subscription, username, userLabel, scope, deviceType, isStandalone } = req.body;
+    const actor = (req as any).user as UserAccount;
+    const { subscription, scope, deviceType, isStandalone } = req.body || {};
     if (!subscription || !subscription.endpoint) {
       return res.status(400).json({ success: false, message: '缺少推播端點或金鑰資訊' });
     }
 
     const saved = await savePushSubscription({
       subscription,
-      username,
-      userLabel,
-      scope,
+      username: actor.username,
+      userLabel: actor.displayName || actor.username,
+      scope: actor.role === 'admin' && scope === 'all' ? 'all' : 'own',
       deviceType,
       isStandalone
     });
@@ -91,10 +375,9 @@ app.post('/api/push/subscribe', async (req, res) => {
   }
 });
 
-// 3. Remove push subscription
-app.post('/api/push/unsubscribe', async (req, res) => {
+app.post('/api/push/unsubscribe', authenticateUser, async (req, res) => {
   try {
-    const { endpoint } = req.body;
+    const { endpoint } = req.body || {};
     if (!endpoint) {
       return res.status(400).json({ success: false, message: '缺少端點' });
     }
@@ -105,10 +388,9 @@ app.post('/api/push/unsubscribe', async (req, res) => {
   }
 });
 
-// 4. Send test push
-app.post('/api/push/test', async (req, res) => {
+app.post('/api/push/test', authenticateUser, requireAdmin, async (req, res) => {
   try {
-    const { date } = req.body;
+    const { date } = req.body || {};
     const result = await sendMorningPushToAllSubscribers(date);
     res.json({
       success: true,
@@ -121,9 +403,26 @@ app.post('/api/push/test', async (req, res) => {
   }
 });
 
-// 5. Automated cron trigger for 08:00 HKT
 app.all('/api/push/trigger-morning', async (req, res) => {
   try {
+    const cronSecret = (process.env.CRON_SECRET || '').trim();
+    const authHeader = req.headers.authorization || '';
+    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice('Bearer '.length).trim() : '';
+
+    let authorized = false;
+    if (cronSecret && bearer.length === cronSecret.length && crypto.timingSafeEqual(Buffer.from(bearer), Buffer.from(cronSecret))) {
+      authorized = true;
+    } else if (bearer) {
+      const user = await resolveVerifiedUserFromToken(bearer);
+      if (user && user.role === 'admin') {
+        authorized = true;
+      }
+    }
+
+    if (!authorized) {
+      return res.status(401).json({ success: false, message: '未授權觸發晨間推播' });
+    }
+
     const date = (req.body?.date || req.query?.date) as string | undefined;
     const result = await sendMorningPushToAllSubscribers(date);
     res.json({ success: true, result });

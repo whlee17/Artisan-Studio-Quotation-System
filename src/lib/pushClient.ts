@@ -1,6 +1,7 @@
 import { UserAccount } from '../types';
 import { db, sanitizeObject } from './firebase';
 import { doc, setDoc } from 'firebase/firestore';
+import { authFetch } from './authClient';
 
 // Default persistent VAPID Public Key (Pair matched with backend)
 export const DEFAULT_VAPID_PUBLIC_KEY = 
@@ -226,7 +227,7 @@ export async function registerDevicePushSubscription(
 
     // 7. Also ping server API if available
     try {
-      await fetch('/api/push/subscribe', {
+      await authFetch('/api/push/subscribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -276,7 +277,7 @@ export async function sendServerTestPush(
     let resultData: any = null;
 
     try {
-      const res = await fetch('/api/push/test', {
+      const res = await authFetch('/api/push/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

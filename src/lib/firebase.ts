@@ -78,7 +78,7 @@ export const db = typeof window !== 'undefined'
       firebaseConfig.firestoreDatabaseId || '(default)'
     );
 
-// Test Firestore backend connection gracefully (browser client only; avoid serverless cold-start overhead)
+// Test Firestore backend connection gracefully
 export async function testFirestoreConnection() {
   try {
     await getDocFromServer(doc(db, 'shared_data', 'connection_test'));
@@ -88,41 +88,40 @@ export async function testFirestoreConnection() {
     }
   }
 }
-if (typeof window !== 'undefined') {
-  testFirestoreConnection();
-}
+testFirestoreConnection();
 
-// Strip any credential fields before exposing or persisting UserAccount objects
-export const sanitizeUserAccount = (raw: any): UserAccount => {
-  if (!raw || typeof raw !== 'object') {
-    return {
-      username: '',
-      role: 'staff',
-      displayName: '',
-      createdAt: new Date().toISOString()
-    };
+// Ensure default Admin users exist in Firestore
+export const initDefaultAdmin = async () => {
+  try {
+    const adminsToInit = [
+      { username: 'whlee', password: '0608', displayName: '管理員 whlee' },
+      { username: 'king', password: '0608', displayName: '管理員 king' },
+      { username: 'mat', password: '0608', displayName: 'Matthew' }
+    ];
+
+    for (const admin of adminsToInit) {
+      const userRef = doc(db, 'users', admin.username);
+      const userDoc = await getDoc(userRef);
+      if (!userDoc.exists()) {
+        await setDoc(userRef, {
+          username: admin.username,
+          password: admin.password,
+          role: 'admin',
+          displayName: admin.displayName,
+          createdAt: new Date().toISOString()
+        });
+        console.log(`Default admin ${admin.username} created in Firestore`);
+      } else if (!userDoc.data()?.password) {
+        await setDoc(userRef, { password: admin.password }, { merge: true });
+      }
+    }
+  } catch (error: any) {
+    if (isOfflineError(error)) {
+      console.log('Skipping default admin initialization: client is currently offline/cached mode.');
+    } else {
+      console.error('Error initializing default admin in Firestore:', error);
+    }
   }
-  const { password, passwordHash, passwordSalt, ...rest } = raw;
-  return rest as UserAccount;
-};
-
-// Project only safe public directory fields for colleague lists (calendar colors, assignment dropdowns, rosters)
-export const sanitizeUserDirectoryEntry = (raw: any): UserAccount => {
-  const clean = sanitizeUserAccount(raw);
-  return {
-    username: clean.username,
-    role: clean.role,
-    displayName: clean.displayName,
-    createdAt: clean.createdAt,
-    department: clean.department || clean.profile?.department,
-    permissions: clean.permissions,
-    profile: clean.profile
-      ? {
-          calendarColor: clean.profile.calendarColor,
-          department: clean.profile.department
-        }
-      : undefined
-  };
 };
 
 // Ensure default shared config exists in Firestore
@@ -161,13 +160,179 @@ export const initSharedDataIfEmpty = async (
   }
 };
 
-// --- CRUD FOR USER PROFILES (NO CREDENTIALS) ---
+// Auth helper
+export const authenticateFirestoreUser = async (username: string, passwordText: string): Promise<UserAccount | null> => {
+  const normUsername = username.trim().toLowerCase();
+  
+  try {
+    // Ensure default admins exist first
+    if (normUsername === 'whlee' || normUsername === 'king' || normUsername === 'mat') {
+      await initDefaultAdmin().catch(err => console.warn('Skipped admin check:', err));
+    }
+    
+    const userRef = doc(db, 'users', normUsername);
+    const userDoc = await getDoc(userRef);
+    if (userDoc.exists()) {
+      const userData = userDoc.data() as UserAccount;
+      if (userData.password === passwordText) {
+        return userData;
+      }
+    }
+  } catch (error: any) {
+    const isOffline = isOfflineError(error);
+    
+    if (isOffline) {
+      console.log('Client is offline, validating credentials against local and offline fallback.');
+      
+      // Fallback 1: Pre-seeded admin whlee / 0608, king / 0608, mat / 0608
+      if (normUsername === 'whlee' && passwordText === '0608') {
+        return {
+          username: 'whlee',
+          password: '0608',
+          role: 'admin',
+          displayName: '管理員 whlee (離線登入)',
+          createdAt: new Date().toISOString()
+        };
+      }
+      if (normUsername === 'king' && passwordText === '0608') {
+        return {
+          username: 'king',
+          password: '0608',
+          role: 'admin',
+          displayName: '管理員 king (離線登入)',
+          createdAt: new Date().toISOString()
+        };
+      }
+      if (normUsername === 'mat' && passwordText === '0608') {
+        return {
+          username: 'mat',
+          password: '0608',
+          role: 'admin',
+          displayName: 'Matthew (離線登入)',
+          createdAt: new Date().toISOString()
+        };
+      }
+      
+      // Fallback 2: Check locally cached accounts
+      try {
+        const cachedAccountsStr = localStorage.getItem('artisan_accounts');
+        if (cachedAccountsStr) {
+          const cachedAccounts = JSON.parse(cachedAccountsStr);
+          const matchedUser = cachedAccounts.find((a: any) => 
+            a.username.trim().toLowerCase() === normUsername && 
+            a.password === passwordText
+          );
+          if (matchedUser) {
+            return {
+              username: matchedUser.username,
+              password: matchedUser.password,
+              role: matchedUser.role,
+              displayName: `${matchedUser.displayName || matchedUser.username} (離線登入)`,
+              createdAt: matchedUser.createdAt || new Date().toISOString()
+            };
+          }
+        }
+      } catch (localErr) {
+        console.warn('Local accounts fallback check failed:', localErr);
+      }
+    } else {
+      console.error('authenticateFirestoreUser Firestore error:', error);
+    }
+    
+    // If not offline error or login failed, rethrow the error so UI can display it
+    throw error;
+  }
+  return null;
+};
+
+// --- SERVER USER VERIFICATION (針對離職員工安全驗證) ---
+export interface ServerAuthVerificationResult {
+  status: 'authenticated' | 'not_found' | 'offline';
+  user?: UserAccount;
+  allUsers?: UserAccount[];
+  error?: string;
+}
+
+/**
+ * 每次打開系統或重新連線時，直接與 Firebase 伺服器進行用戶認證（繞過本地快取），
+ * 如果伺服器已無該用戶資料（例如員工離職已被管理員刪除帳號），回傳 not_found 以退回登入介面；
+ * 如果用戶離線或無法連線伺服器，回傳 offline 以強制切換為唯讀模式。
+ */
+export const verifyUserWithServerList = async (username: string): Promise<ServerAuthVerificationResult> => {
+  const normUsername = username.trim().toLowerCase();
+
+  // 1. Check navigator online
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { status: 'offline', error: '裝置目前處於離線狀態' };
+  }
+
+  try {
+    // 2. Fetch directly from server (not local indexedDB cache)
+    const userRef = doc(db, 'users', normUsername);
+    const userDocSnap = await getDocFromServer(userRef);
+
+    if (!userDocSnap.exists()) {
+      return { status: 'not_found' };
+    }
+
+    const userData = userDocSnap.data() as UserAccount;
+
+    // 3. Double-check user collection list on server to ensure user exists in the active user list
+    try {
+      const usersColRef = collection(db, 'users');
+      const usersSnap = await getDocsFromServer(usersColRef);
+      const allUsers: UserAccount[] = [];
+      let foundInList = false;
+
+      usersSnap.forEach((docSnap) => {
+        const u = docSnap.data() as UserAccount;
+        allUsers.push(u);
+        if (
+          docSnap.id.toLowerCase() === normUsername ||
+          (u.username && u.username.trim().toLowerCase() === normUsername)
+        ) {
+          foundInList = true;
+        }
+      });
+
+      if (!foundInList && usersSnap.size > 0) {
+        return { status: 'not_found' };
+      }
+
+      return { status: 'authenticated', user: userData, allUsers };
+    } catch (listErr: any) {
+      if (isOfflineError(listErr)) {
+        return { status: 'offline', error: '伺服器用戶列表目前無法連線' };
+      }
+      return { status: 'authenticated', user: userData };
+    }
+  } catch (error: any) {
+    if (isOfflineError(error)) {
+      return { status: 'offline', error: error?.message || '伺服器目前處於離線狀態' };
+    }
+    const msg = (error?.message || error?.toString() || '').toLowerCase();
+    if (
+      msg.includes('offline') ||
+      msg.includes('unavailable') ||
+      msg.includes('failed to get document from server') ||
+      msg.includes('network') ||
+      msg.includes('could not reach cloud firestore') ||
+      msg.includes('client is offline')
+    ) {
+      return { status: 'offline', error: error?.message || '網路連線中斷或無法連線至伺服器' };
+    }
+    console.error('verifyUserWithServerList error:', error);
+    return { status: 'offline', error: error?.message || '連線驗證伺服器失敗' };
+  }
+};
+
+// --- CRUD FOR USER ACCOUNTS ---
 export const listenToUsers = (callback: (users: UserAccount[]) => void) => {
   const usersRef = collection(db, 'users');
   return onSnapshot(usersRef, (snapshot) => {
     const users: UserAccount[] = [];
-    snapshot.forEach((docSnap) => {
-      users.push(sanitizeUserDirectoryEntry(docSnap.data()));
+    snapshot.forEach((doc) => {
+      users.push(doc.data() as UserAccount);
     });
     // Sort so admin/whlee is at top
     users.sort((a, b) => {
@@ -186,8 +351,9 @@ export const listenToCurrentUser = (username: string, callback: (user: UserAccou
   const userRef = doc(db, 'users', normUsername);
   return onSnapshot(userRef, (snapshot) => {
     if (snapshot.exists()) {
-      callback(sanitizeUserAccount(snapshot.data()));
+      callback(snapshot.data() as UserAccount);
     } else {
+      // Document does not exist or was deleted on server
       callback(null);
     }
   }, (err) => {
@@ -198,18 +364,37 @@ export const listenToCurrentUser = (username: string, callback: (user: UserAccou
 export const saveUserAccount = async (account: UserAccount) => {
   const usernameNorm = account.username.trim().toLowerCase();
   const userRef = doc(db, 'users', usernameNorm);
-  const cleanAccount = sanitizeUserAccount(account);
   const sanitized = sanitizeObject({
-    ...cleanAccount,
-    username: cleanAccount.username.trim()
+    ...account,
+    username: account.username.trim() // preserve original casing for display
   });
-  await setDoc(userRef, sanitized, { merge: true });
+  await setDoc(userRef, sanitized);
 };
 
 export const deleteUserAccount = async (username: string) => {
   const usernameNorm = username.trim().toLowerCase();
   const userRef = doc(db, 'users', usernameNorm);
   await deleteDoc(userRef);
+};
+
+export const resetAllUsersPassword = async (newPassword: string = '0608'): Promise<{ updatedCount: number; usernames: string[] }> => {
+  const usersRef = collection(db, 'users');
+  const snapshot = await getDocsFromServer(usersRef);
+  const usernames: string[] = [];
+  const docs = snapshot.docs;
+  const batchSize = 400;
+
+  for (let i = 0; i < docs.length; i += batchSize) {
+    const chunk = docs.slice(i, i + batchSize);
+    const batch = writeBatch(db);
+    for (const d of chunk) {
+      batch.set(doc(db, 'users', d.id), { password: newPassword }, { merge: true });
+      usernames.push(d.data()?.username || d.id);
+    }
+    await batch.commit();
+  }
+
+  return { updatedCount: usernames.length, usernames };
 };
 
 // Helper to normalize and sanitize any quotation document from Firestore/cache
@@ -1085,8 +1270,7 @@ export const createFirebaseBackup = async (
           }
           quotationsCount++;
         } else if (colName === 'users') {
-          // Strip any password/credential fields from user backup documents
-          docData = sanitizeUserAccount(docData);
+          // Centralize standardItems: Strip redundant huge per-user standardItems dictionary
           if (isSmartSlimmed && docData.profile?.standardItems) {
             const cleanProfile = { ...docData.profile };
             delete cleanProfile.standardItems; // shared_data.library serves as global standard library
@@ -1230,8 +1414,7 @@ export const restoreFirebaseBackupDataDirectly = async (backupData: any): Promis
       const docPayload = d.data !== undefined ? d.data : d;
       
       if (docId && docPayload) {
-        const finalPayload = colName === 'users' ? sanitizeUserAccount(docPayload) : docPayload;
-        await setDoc(doc(db, colName, docId), finalPayload);
+        await setDoc(doc(db, colName, docId), docPayload);
       }
     }
   }
@@ -1330,7 +1513,7 @@ export const fetchUsers = async (): Promise<UserAccount[]> => {
   const snapshot = await getDocs(usersRef);
   const users: UserAccount[] = [];
   snapshot.forEach((docSnap) => {
-    users.push(sanitizeUserDirectoryEntry(docSnap.data()));
+    users.push(docSnap.data() as UserAccount);
   });
   users.sort((a, b) => {
     if (a.username === 'whlee') return -1;
@@ -1345,7 +1528,7 @@ export const fetchCurrentUser = async (username: string): Promise<UserAccount | 
   const userRef = doc(db, 'users', normUsername);
   const snapshot = await getDoc(userRef);
   if (snapshot.exists()) {
-    return sanitizeUserAccount(snapshot.data());
+    return snapshot.data() as UserAccount;
   }
   return null;
 };

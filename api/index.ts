@@ -45,7 +45,7 @@ const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const MAX_REQUESTS_PER_WINDOW = 120;
 
 app.use((req, res, next) => {
-  const ip = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.socket.remoteAddress || 'unknown';
+  const ip = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.socket?.remoteAddress || 'unknown';
   const now = Date.now();
   const record = requestCounts.get(ip);
 
@@ -161,7 +161,7 @@ app.post('/api/auth/login', async (req, res) => {
     return res.status(400).json({ success: false, message: '請輸入帳號與密碼' });
   }
 
-  const ip = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.socket.remoteAddress || 'unknown';
+  const ip = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.socket?.remoteAddress || 'unknown';
   const normUsername = username.trim().toLowerCase();
   const attemptKey = `${ip}::${normUsername}`;
   const attemptStatus = getLoginAttemptStatus(attemptKey);
@@ -477,6 +477,16 @@ app.all('/api/push/trigger-morning', async (req, res) => {
     console.error('[Push API Serverless] Morning trigger error:', err);
     res.status(500).json({ success: false, message: err?.message || '觸發晨間推播失敗' });
   }
+});
+
+// Global Express JSON error middleware (prevents unhandled HTML 500 responses on Vercel)
+app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  console.error('[Vercel API Unhandled Error]:', err);
+  if (res.headersSent) return;
+  res.status(err?.status || 500).json({
+    success: false,
+    message: err?.message || '伺服器執行階段發生預期外錯誤'
+  });
 });
 
 export default app;

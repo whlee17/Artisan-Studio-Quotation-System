@@ -1,6 +1,5 @@
 import { CalendarEvent } from '../types';
-import { isHolidayEvent, isSiteStationEvent } from '../components/CalendarDashboard';
-import { isEventBelongsToEmployee } from './holidayManagement';
+import { isEventBelongsToEmployee, isHolidayEvent, isSiteStationEvent } from './holidayManagement';
 
 const LAST_NOTIF_DATE_KEY = 'artisan_last_8am_notif_date';
 const NOTIF_ENABLED_KEY = 'artisan_calendar_8am_notif_enabled';

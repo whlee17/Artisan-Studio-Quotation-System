@@ -19,7 +19,9 @@ import {
   getPublicHolidayName, 
   getPublicHolidaysMap,
   HK_PUBLIC_HOLIDAYS_MAP,
-  isEventBelongsToEmployee
+  isEventBelongsToEmployee,
+  isHolidayEvent,
+  isSiteStationEvent
 } from '../lib/holidayManagement';
 import { 
   requestNotificationPermission, 
@@ -124,22 +126,7 @@ const hasPermission = (user: UserAccount | null, permissionKey: string): boolean
   return false;
 };
 
-export const isSiteStationEvent = (evt: CalendarEvent) => {
-  if (evt.type === 'site_station') return true;
-  const title = evt.title || '';
-  const loc = evt.location || '';
-  const remarks = evt.remarks || '';
-  return (
-    title.includes('駐場') ||
-    title.includes('註場') ||
-    title.includes('全日駐場') ||
-    title.includes('駐點') ||
-    loc.includes('駐場') ||
-    loc.includes('註場') ||
-    remarks.includes('全日駐場') ||
-    remarks.includes('駐場')
-  );
-};
+export { isSiteStationEvent, isHolidayEvent };
 
 export const getStationLocationTheme = (locationStr?: string, titleStr?: string) => {
   const text = `${locationStr || ''} ${titleStr || ''}`;
@@ -190,14 +177,6 @@ export const getStationLocationTheme = (locationStr?: string, titleStr?: string)
     dotClass: 'bg-rose-600 ring-2 ring-rose-300',
     gridBadgeClass: 'border-rose-600 bg-rose-600 hover:bg-rose-700 text-white'
   };
-};
-
-export const isHolidayEvent = (evt: CalendarEvent) => {
-  if (isSiteStationEvent(evt)) return false;
-  if (evt.type === 'holiday_full' || evt.type === 'holiday_am' || evt.type === 'holiday_pm') return true;
-  if (evt.leaveCategory === 'annual' || evt.leaveCategory === 'regular' || evt.leaveCategory === 'lieu' || evt.leaveCategory === 'sick') return true;
-  const title = evt.title || '';
-  return title.includes('放假') || title.includes('休假') || title.includes('病假') || title.includes('SL') || title.includes('大假') || title.includes('補假') || title.includes('例假') || title.includes('UPL');
 };
 
 export const normalizeEventDisplayTitle = (evt: CalendarEvent) => {

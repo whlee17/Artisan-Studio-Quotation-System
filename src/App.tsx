@@ -2677,6 +2677,13 @@ const APP_CHANGELOG = [
     details: [
       '優化 Vercel 冷啟動與跨環境金鑰自動遷移 (Serverless Vault Optimization & Auto-Rekey)：並行化初始化檢查避免 Vercel 10 秒超時；支援設定 SESSION_SECRET 後自動將舊金鑰加密之 auth_vault 憑證無痛重加密升級，並於「帳號管理」新增一鍵同步金鑰按鈕；修正非 JSON 或 HTTP 404/405 錯誤誤計密碼失敗次數之問題。'
     ]
+  },
+  {
+    version: '3.2.88',
+    date: '2026-12-04',
+    details: [
+      '修復 Vercel /api Serverless Function 執行階段 500 異常 (Decouple Serverless Push Helpers from React UI)：將行事曆分類輔助函式抽離至純邏輯模組 holidayManagement.ts，徹底移除 Vercel API 誤載入 CalendarDashboard / EngineeringCalendarExportModal / html2canvas / motion 等瀏覽器前端模組導致的冷啟動崩潰；並修正登入失敗剩餘次數顯示負數 (-1 次) 的邊界問題。'
+    ]
   }
 ];
 
@@ -4428,10 +4435,13 @@ export default function App() {
       if (raw) {
         const parsed: LoginSecurityState = JSON.parse(raw);
         if (parsed.lockoutUntil && Date.now() < parsed.lockoutUntil) {
-          return parsed.failedAttempts || LOGIN_MAX_FAILED_ATTEMPTS;
+          return Math.min(LOGIN_MAX_FAILED_ATTEMPTS, Math.max(0, parsed.failedAttempts || LOGIN_MAX_FAILED_ATTEMPTS));
+        }
+        if (parsed.lockoutUntil && Date.now() >= parsed.lockoutUntil) {
+          return 0;
         }
         if (parsed.lastAttemptTime && Date.now() - parsed.lastAttemptTime < 60 * 60 * 1000) {
-          return parsed.failedAttempts || 0;
+          return Math.min(LOGIN_MAX_FAILED_ATTEMPTS - 1, Math.max(0, parsed.failedAttempts || 0));
         }
       }
     } catch (e) {}
@@ -12377,7 +12387,7 @@ ${stagesText}${voText}
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="block text-xs font-bold text-slate-600 tracking-wider uppercase">密碼</label>
-                  {failedAttemptsCount > 0 && lockoutRemainingSeconds === 0 && (
+                  {failedAttemptsCount > 0 && failedAttemptsCount < LOGIN_MAX_FAILED_ATTEMPTS && lockoutRemainingSeconds === 0 && (
                     <span className="text-2xs text-rose-600 font-bold flex items-center gap-1">
                       <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-ping" />
                       剩餘 {LOGIN_MAX_FAILED_ATTEMPTS - failedAttemptsCount} 次機會

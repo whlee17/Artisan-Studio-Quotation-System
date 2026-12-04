@@ -684,3 +684,29 @@ export const createLieuGrantFromWorkEvent = (
     notes: notes || `在公眾假期【${holidayName}】出勤加班，自動計發補假（限 3 個月內至 ${expiryDate} 放完）`
   };
 };
+
+export const isSiteStationEvent = (evt: CalendarEvent): boolean => {
+  if (evt.type === 'site_station') return true;
+  const title = evt.title || '';
+  const loc = evt.location || '';
+  const remarks = evt.remarks || '';
+  return (
+    title.includes('駐場') ||
+    title.includes('註場') ||
+    title.includes('全日駐場') ||
+    title.includes('駐點') ||
+    loc.includes('駐場') ||
+    loc.includes('註場') ||
+    remarks.includes('全日駐場') ||
+    remarks.includes('駐場')
+  );
+};
+
+export const isHolidayEvent = (evt: CalendarEvent): boolean => {
+  if (isSiteStationEvent(evt)) return false;
+  if (evt.type === 'holiday_full' || evt.type === 'holiday_am' || evt.type === 'holiday_pm') return true;
+  if (evt.leaveCategory === 'annual' || evt.leaveCategory === 'regular' || evt.leaveCategory === 'lieu' || evt.leaveCategory === 'sick') return true;
+  const title = evt.title || '';
+  return title.includes('放假') || title.includes('休假') || title.includes('病假') || title.includes('SL') || title.includes('大假') || title.includes('補假') || title.includes('例假') || title.includes('UPL');
+};
+

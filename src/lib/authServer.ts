@@ -22,6 +22,14 @@ export const DB_PATH = process.env.VERCEL ? '/tmp/db.json' : path.join(process.c
 // Ephemeral fallback signing key only when no server-side env secrets are configured
 const IN_MEMORY_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
 
+function hasPersistentMasterSecret(): boolean {
+  return Boolean(
+    (process.env.SESSION_SECRET || '').trim() ||
+    (process.env.CRON_SECRET || '').trim() ||
+    (process.env.ADMIN_PASSCODE || '').trim()
+  );
+}
+
 function getServerMasterSecret(): string {
   const explicitSession = (process.env.SESSION_SECRET || '').trim();
   if (explicitSession) return explicitSession;
@@ -94,13 +102,15 @@ function encryptVaultAccount(account: StoredCredentialAccount): EncryptedVaultDo
   }
 }
 
-function decryptVaultAccount(raw: any): StoredCredentialAccount | null {
-  if (!raw || typeof raw !== 'object' || raw.v !== 1) return null;
+function decryptVaultAccountWithMeta(raw: any): { account: StoredCredentialAccount | null; usedPrimaryKey: boolean } {
+  if (!raw || typeof raw !== 'object' || raw.v !== 1) return { account: null, usedPrimaryKey: false };
   if (typeof raw.iv !== 'string' || typeof raw.tag !== 'string' || typeof raw.payload !== 'string') {
-    return null;
+    return { account: null, usedPrimaryKey: false };
   }
 
-  for (const key of getVaultKeyCandidates()) {
+  const candidates = getVaultKeyCandidates();
+  for (let i = 0; i < candidates.length; i++) {
+    const key = candidates[i];
     try {
       const iv = Buffer.from(raw.iv, 'hex');
       const tag = Buffer.from(raw.tag, 'hex');
@@ -110,16 +120,24 @@ function decryptVaultAccount(raw: any): StoredCredentialAccount | null {
       const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
       const parsed = JSON.parse(decrypted) as StoredCredentialAccount;
       if (parsed && typeof parsed.username === 'string' && typeof parsed.passwordHash === 'string') {
-        return parsed;
+        return { account: parsed, usedPrimaryKey: i === 0 };
       }
     } catch {
       // Try next candidate key if a secret was rotated or added
     }
   }
-  return null;
+  return { account: null, usedPrimaryKey: false };
+}
+
+function decryptVaultAccount(raw: any): StoredCredentialAccount | null {
+  return decryptVaultAccountWithMeta(raw).account;
 }
 
 async function saveVaultAccountToFirestore(account: StoredCredentialAccount): Promise<void> {
+  if (!hasPersistentMasterSecret()) {
+    console.warn('[AuthServer] Skipping auth_vault write because no persistent server secret env var is set.');
+    return;
+  }
   const normUsername = account.username.trim().toLowerCase();
   if (!normUsername) return;
   const encryptedDoc = encryptVaultAccount(account);
@@ -131,14 +149,27 @@ async function saveVaultAccountToFirestore(account: StoredCredentialAccount): Pr
   }
 }
 
-async function loadVaultAccountFromFirestore(username: string): Promise<StoredCredentialAccount | null> {
+interface VaultLookupResult {
+  account: StoredCredentialAccount | null;
+  existsButUndecryptable: boolean;
+  usedPrimaryKey?: boolean;
+}
+
+async function loadVaultAccountWithStatus(username: string): Promise<VaultLookupResult> {
   const normUsername = username.trim().toLowerCase();
-  if (!normUsername) return null;
+  if (!normUsername) return { account: null, existsButUndecryptable: false };
   try {
     const snap = await getDocFromServer(doc(db, 'auth_vault', normUsername));
-    if (!snap.exists()) return null;
-    const decrypted = decryptVaultAccount(snap.data());
-    if (!decrypted) return null;
+    if (!snap.exists()) return { account: null, existsButUndecryptable: false };
+    const { account: decrypted, usedPrimaryKey } = decryptVaultAccountWithMeta(snap.data());
+    if (!decrypted) {
+      return { account: null, existsButUndecryptable: true };
+    }
+
+    // Automatically upgrade vault encryption when a new primary key (e.g. SESSION_SECRET) is introduced
+    if (!usedPrimaryKey && hasPersistentMasterSecret()) {
+      await saveVaultAccountToFirestore(decrypted);
+    }
 
     // Warm local db.json cache
     const serverDB = loadServerDB();
@@ -149,10 +180,15 @@ async function loadVaultAccountFromFirestore(username: string): Promise<StoredCr
       serverDB.accounts.push(decrypted);
     }
     saveServerDB(serverDB);
-    return decrypted;
+    return { account: decrypted, existsButUndecryptable: false, usedPrimaryKey };
   } catch {
-    return null;
+    return { account: null, existsButUndecryptable: false };
   }
+}
+
+async function loadVaultAccountFromFirestore(username: string): Promise<StoredCredentialAccount | null> {
+  const res = await loadVaultAccountWithStatus(username);
+  return res.account;
 }
 
 async function deleteVaultAccountFromFirestore(username: string): Promise<void> {
@@ -561,39 +597,121 @@ export async function getAuthSetupStatus(): Promise<{
   needsAdminSetup: boolean;
   hasVaultAdmin: boolean;
   hasEnvAdminPasscode: boolean;
+  hasSessionSecret: boolean;
+  vaultKeyMismatch: boolean;
+  missingServerSecret: boolean;
 }> {
-  await migrateLegacyFirestoreUsers();
   const serverDB = loadServerDB();
   let hasAdminInStore = serverDB.accounts.some((a) => a.role === 'admin' && Boolean(a.passwordHash));
+  let vaultKeyMismatch = false;
 
   if (!hasAdminInStore) {
-    // Check persistent encrypted auth_vault for any existing admin account
-    const knownAdmins = new Set<string>(['whlee', 'king', 'mat']);
-    try {
-      const usersSnap = await getDocsFromServer(collection(db, 'users'));
-      usersSnap.forEach((d) => {
-        const data = d.data() as any;
-        if (data?.role === 'admin') {
-          knownAdmins.add((data.username || d.id || '').trim().toLowerCase());
-        }
-      });
-    } catch {}
-
-    for (const adminId of knownAdmins) {
-      if (!adminId) continue;
-      const vaultAcc = await loadVaultAccountFromFirestore(adminId);
-      if (vaultAcc && vaultAcc.role === 'admin' && vaultAcc.passwordHash) {
-        hasAdminInStore = true;
-        break;
+    // Fast parallel check of core admin accounts first (avoids 10s serverless timeout on 18+ sequential reads)
+    const coreAdmins = ['whlee', 'king', 'mat'];
+    const coreLookups = await Promise.all(coreAdmins.map((id) => loadVaultAccountWithStatus(id)));
+    for (const lookup of coreLookups) {
+      if (lookup.existsButUndecryptable) {
+        vaultKeyMismatch = true;
       }
+      if (lookup.account && lookup.account.role === 'admin' && lookup.account.passwordHash) {
+        hasAdminInStore = true;
+      }
+    }
+
+    // Only scan full users collection if no core admin existed or failed decryption in auth_vault
+    if (!hasAdminInStore && !vaultKeyMismatch) {
+      try {
+        const usersSnap = await getDocsFromServer(collection(db, 'users'));
+        const extraAdmins: string[] = [];
+        usersSnap.forEach((d) => {
+          const data = d.data() as any;
+          const uid = (data?.username || d.id || '').trim().toLowerCase();
+          if (data?.role === 'admin' && uid && !coreAdmins.includes(uid)) {
+            extraAdmins.push(uid);
+          }
+        });
+
+        if (extraAdmins.length > 0) {
+          const extraLookups = await Promise.all(extraAdmins.slice(0, 10).map((id) => loadVaultAccountWithStatus(id)));
+          for (const lookup of extraLookups) {
+            if (lookup.existsButUndecryptable) vaultKeyMismatch = true;
+            if (lookup.account && lookup.account.role === 'admin' && lookup.account.passwordHash) {
+              hasAdminInStore = true;
+            }
+          }
+        }
+      } catch {}
     }
   }
 
   const hasEnvAdminPasscode = getEnvAdminPasscode().length > 0;
+  const hasSessionSecret = Boolean((process.env.SESSION_SECRET || '').trim());
+  const missingServerSecret = Boolean(process.env.VERCEL && !hasPersistentMasterSecret());
   return {
-    needsAdminSetup: !hasAdminInStore && !hasEnvAdminPasscode,
+    needsAdminSetup: !hasAdminInStore && !hasEnvAdminPasscode && !vaultKeyMismatch && !missingServerSecret,
     hasVaultAdmin: hasAdminInStore,
     hasEnvAdminPasscode,
+    hasSessionSecret,
+    vaultKeyMismatch,
+    missingServerSecret,
+  };
+}
+
+export async function rekeyAllVaultAccountsToPrimaryKey(): Promise<{
+  totalUsers: number;
+  rekeyedCount: number;
+  alreadyPrimaryCount: number;
+  unreadableCount: number;
+  missingVaultCount: number;
+  hasSessionSecret: boolean;
+}> {
+  const hasSessionSecret = Boolean((process.env.SESSION_SECRET || '').trim());
+  const usersSnap = await getDocsFromServer(collection(db, 'users'));
+  const usernames: string[] = [];
+  usersSnap.forEach((d) => {
+    const uid = (d.data()?.username || d.id || '').trim().toLowerCase();
+    if (uid) usernames.push(uid);
+  });
+
+  let rekeyedCount = 0;
+  let alreadyPrimaryCount = 0;
+  let unreadableCount = 0;
+  let missingVaultCount = 0;
+
+  const chunkSize = 6;
+  for (let i = 0; i < usernames.length; i += chunkSize) {
+    const chunk = usernames.slice(i, i + chunkSize);
+    const results = await Promise.all(
+      chunk.map(async (uid) => {
+        try {
+          const snap = await getDocFromServer(doc(db, 'auth_vault', uid));
+          if (!snap.exists()) return 'missing';
+          const { account, usedPrimaryKey } = decryptVaultAccountWithMeta(snap.data());
+          if (!account) return 'unreadable';
+          if (usedPrimaryKey) return 'primary';
+          await saveVaultAccountToFirestore(account);
+          return 'rekeyed';
+        } catch {
+          return 'unreadable';
+        }
+      })
+    );
+
+    for (const r of results) {
+      if (r === 'rekeyed') rekeyedCount++;
+      else if (r === 'primary') alreadyPrimaryCount++;
+      else if (r === 'unreadable') unreadableCount++;
+      else missingVaultCount++;
+    }
+  }
+
+  return {
+    totalUsers: usernames.length,
+    rekeyedCount,
+    alreadyPrimaryCount,
+    unreadableCount,
+    missingVaultCount,
+    hasSessionSecret,
   };
 }
 
@@ -603,6 +721,12 @@ export async function claimInitialAdmin(
   displayNameInput?: string
 ): Promise<{ token: string; user: UserAccount }> {
   const status = await getAuthSetupStatus();
+  if (status.vaultKeyMismatch) {
+    throw new Error('雲端憑證保險庫已存在，但目前伺服器缺少對應的加密金鑰（請於環境變數設定與原伺服器相同的 SESSION_SECRET 或 ADMIN_PASSCODE + CRON_SECRET）。');
+  }
+  if (status.missingServerSecret) {
+    throw new Error('Serverless 部署環境尚未設定 SESSION_SECRET 或 ADMIN_PASSCODE 環境變數，無法安全簽發登入憑證。');
+  }
   if (!status.needsAdminSetup) {
     throw new Error('管理員已完成初始化設定，無法重複執行首次設定。');
   }
@@ -654,18 +778,42 @@ export async function claimInitialAdmin(
   return { token, user: sanitizeUserForClient(publicProfile) };
 }
 
+export type LoginAttemptResult =
+  | { status: 'ok'; token: string; user: UserAccount }
+  | { status: 'invalid_credentials' }
+  | { status: 'vault_key_mismatch' }
+  | { status: 'missing_server_secret' };
+
 export async function verifyUserCredentialsAndIssueSession(
   usernameInput: string,
   passwordInput: string
-): Promise<{ token: string; user: UserAccount } | null> {
-  await migrateLegacyFirestoreUsers();
-
+): Promise<LoginAttemptResult> {
   const normUsername = usernameInput.trim().toLowerCase();
   if (!normUsername || typeof passwordInput !== 'string' || passwordInput.length === 0) {
-    return null;
+    return { status: 'invalid_credentials' };
   }
 
-  const storedAccount = await findCredentialAccount(normUsername);
+  if (process.env.VERCEL && !hasPersistentMasterSecret()) {
+    return { status: 'missing_server_secret' };
+  }
+
+  const serverDB = loadServerDB();
+  let storedAccount = serverDB.accounts.find((a) => a.username.trim().toLowerCase() === normUsername) || null;
+  let existsButUndecryptable = false;
+
+  if (!storedAccount || !storedAccount.passwordHash) {
+    const vaultLookup = await loadVaultAccountWithStatus(normUsername);
+    storedAccount = vaultLookup.account;
+    existsButUndecryptable = vaultLookup.existsButUndecryptable;
+  }
+
+  // Fallback lazy migration only if user has neither cached hash nor encrypted auth_vault doc
+  if (!storedAccount && !existsButUndecryptable) {
+    await migrateLegacyFirestoreUsers();
+    const retryLookup = await loadVaultAccountWithStatus(normUsername);
+    storedAccount = retryLookup.account;
+    existsButUndecryptable = retryLookup.existsButUndecryptable;
+  }
 
   // Check process.env.ADMIN_PASSCODE override for primary admin 'whlee'
   const envPasscode = getEnvAdminPasscode();
@@ -680,8 +828,8 @@ export async function verifyUserCredentialsAndIssueSession(
   let authenticated = false;
   if (isEnvAdminMatch) {
     authenticated = true;
-    // Persist initial scrypt credential to encrypted auth_vault if whlee had none yet
-    if (!storedAccount) {
+    // Only initialize auth_vault/whlee if no vault doc existed yet (do not overwrite undecryptable vault from another env)
+    if (!storedAccount && !existsButUndecryptable && hasPersistentMasterSecret()) {
       const nowIso = new Date().toISOString();
       const bootstrapAcc: StoredCredentialAccount = {
         username: 'whlee',
@@ -692,10 +840,10 @@ export async function verifyUserCredentialsAndIssueSession(
         createdAt: nowIso,
         updatedAt: nowIso,
       };
-      const serverDB = loadServerDB();
-      serverDB.accounts = serverDB.accounts.filter((a) => a.username.toLowerCase() !== 'whlee');
-      serverDB.accounts.unshift(bootstrapAcc);
-      saveServerDB(serverDB);
+      const updatedDB = loadServerDB();
+      updatedDB.accounts = updatedDB.accounts.filter((a) => a.username.toLowerCase() !== 'whlee');
+      updatedDB.accounts.unshift(bootstrapAcc);
+      saveServerDB(updatedDB);
       await saveVaultAccountToFirestore(bootstrapAcc);
     }
   } else if (storedAccount && verifyPassword(passwordInput, storedAccount.passwordHash)) {
@@ -703,7 +851,10 @@ export async function verifyUserCredentialsAndIssueSession(
   }
 
   if (!authenticated) {
-    return null;
+    if (existsButUndecryptable) {
+      return { status: 'vault_key_mismatch' };
+    }
+    return { status: 'invalid_credentials' };
   }
 
   // Fetch latest non-secret profile from Firestore (if available)
@@ -713,7 +864,6 @@ export async function verifyUserCredentialsAndIssueSession(
     if (userDoc.exists()) {
       const data = userDoc.data() as any;
       firestoreProfile = sanitizeUserForClient(data);
-      // Safety net: if password still existed on doc, strip it
       if ('password' in data || 'passwordHash' in data || 'passwordSalt' in data) {
         await updateDoc(doc(db, 'users', normUsername), {
           password: deleteField(),
@@ -722,7 +872,6 @@ export async function verifyUserCredentialsAndIssueSession(
         }).catch(() => {});
       }
     } else if (isEnvAdminMatch) {
-      // Ensure env-configured admin has a Firestore profile
       const newAdminProfile: UserAccount = {
         username: 'whlee',
         role: 'admin',
@@ -733,11 +882,9 @@ export async function verifyUserCredentialsAndIssueSession(
       await setDoc(doc(db, 'users', 'whlee'), sanitizeObject(newAdminProfile), { merge: true }).catch(() => {});
       firestoreProfile = newAdminProfile;
     } else {
-      // Account was deleted from Firestore users collection -> deny login
-      return null;
+      return { status: 'invalid_credentials' };
     }
   } catch {
-    // Firestore unreachable: fall back to serverDB metadata
     if (storedAccount) {
       firestoreProfile = sanitizeUserForClient({
         username: storedAccount.username,
@@ -757,11 +904,11 @@ export async function verifyUserCredentialsAndIssueSession(
     }
   }
 
-  if (!firestoreProfile) return null;
+  if (!firestoreProfile) return { status: 'invalid_credentials' };
 
   const finalUser = sanitizeUserForClient(firestoreProfile);
   const token = signSessionToken(finalUser.username, finalUser.role);
-  return { token, user: finalUser };
+  return { status: 'ok', token, user: finalUser };
 }
 
 export async function resolveVerifiedUserFromToken(token: string): Promise<UserAccount | null> {

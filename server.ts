@@ -25,6 +25,7 @@ import {
   loadServerDB,
   migrateLegacyFirestoreUsers,
   recordFailedLoginAttempt,
+  rekeyAllVaultAccountsToPrimaryKey,
   resolveVerifiedUserFromToken,
   sanitizeUserForClient,
   sanitizeUserForDirectory,
@@ -119,9 +120,18 @@ function startBackupScheduler() {
   }, 30 * 60 * 1000);
 }
 
-// Start schedulers & run one-time legacy password migration on non-serverless boot
+// Start schedulers & run one-time legacy password migration / key-rotation on non-serverless boot
 if (!process.env.VERCEL) {
   migrateLegacyFirestoreUsers().catch(err => console.warn('[Auth Migration] Boot check warning:', err));
+  if ((process.env.SESSION_SECRET || '').trim()) {
+    rekeyAllVaultAccountsToPrimaryKey()
+      .then((res) => {
+        if (res.rekeyedCount > 0) {
+          console.log(`[Auth Vault] ✅ Automatically re-encrypted ${res.rekeyedCount} account(s) with primary SESSION_SECRET.`);
+        }
+      })
+      .catch(err => console.warn('[Auth Vault] Boot rekey warning:', err));
+  }
   startBackupScheduler();
   startPushScheduler();
 }
@@ -195,7 +205,12 @@ app.post('/api/auth/setup-admin', async (req, res) => {
     });
   } catch (err: any) {
     const msg = err?.message || '管理員初始化失敗';
-    const statusCode = msg.includes('已完成初始化') ? 409 : 400;
+    const statusCode =
+      msg.includes('已完成初始化')
+        ? 409
+        : msg.includes('加密金鑰') || msg.includes('環境變數')
+          ? 503
+          : 400;
     res.status(statusCode).json({ success: false, message: msg });
   }
 });
@@ -222,13 +237,29 @@ app.post('/api/auth/login', async (req, res) => {
 
   const startedAt = Date.now();
   try {
-    const session = await verifyUserCredentialsAndIssueSession(normUsername, password);
+    const result = await verifyUserCredentialsAndIssueSession(normUsername, password);
     const elapsed = Date.now() - startedAt;
     if (elapsed < 300) {
       await new Promise((r) => setTimeout(r, 300 - elapsed));
     }
 
-    if (!session) {
+    if (result.status === 'missing_server_secret') {
+      return res.status(503).json({
+        success: false,
+        code: 'MISSING_SERVER_SECRET',
+        message: '伺服器尚未設定驗證金鑰環境變數（請於 Vercel Environment Variables 設定 SESSION_SECRET，或與原環境相同的 ADMIN_PASSCODE 與 CRON_SECRET 後重新部署）。'
+      });
+    }
+
+    if (result.status === 'vault_key_mismatch') {
+      return res.status(503).json({
+        success: false,
+        code: 'VAULT_KEY_MISMATCH',
+        message: '雲端憑證保險庫金鑰與目前伺服器環境變數不一致！請確認 Vercel 已設定與原環境完全相同的 SESSION_SECRET / ADMIN_PASSCODE / CRON_SECRET 並重新部署。'
+      });
+    }
+
+    if (result.status !== 'ok') {
       const failState = recordFailedLoginAttempt(attemptKey);
       return res.status(failState.locked ? 429 : 401).json({
         success: false,
@@ -244,8 +275,8 @@ app.post('/api/auth/login', async (req, res) => {
     clearFailedLoginAttempts(attemptKey);
     res.json({
       success: true,
-      token: session.token,
-      user: session.user
+      token: result.token,
+      user: result.user
     });
   } catch (err: any) {
     console.error('[Auth] Login error:', err);
@@ -418,6 +449,21 @@ app.post('/api/accounts/batch-permissions', authenticateUser, requireAdmin, asyn
     res.json({ success: true, message: '批量權限更新完成' });
   } catch (err: any) {
     res.status(400).json({ success: false, message: err?.message || '批量更新權限失敗' });
+  }
+});
+
+app.post('/api/accounts/rekey-vault', authenticateUser, requireAdmin, async (_req, res) => {
+  try {
+    const result = await rekeyAllVaultAccountsToPrimaryKey();
+    res.json({
+      success: true,
+      ...result,
+      message: result.hasSessionSecret
+        ? `已完成憑證金鑰同步檢查：共 ${result.totalUsers} 個帳號（已重新加密 ${result.rekeyedCount}、已對齊 ${result.alreadyPrimaryCount}、無法解密 ${result.unreadableCount}）。`
+        : '目前環境尚未設定 SESSION_SECRET；建議於 AI Studio Secrets 與 Vercel Environment Variables 設定同一組 SESSION_SECRET 後再執行同步。'
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, message: err?.message || '同步憑證金鑰失敗' });
   }
 });
 

@@ -78,7 +78,7 @@ export const db = typeof window !== 'undefined'
       firebaseConfig.firestoreDatabaseId || '(default)'
     );
 
-// Test Firestore backend connection gracefully
+// Test Firestore backend connection gracefully (browser client only; avoid serverless cold-start overhead)
 export async function testFirestoreConnection() {
   try {
     await getDocFromServer(doc(db, 'shared_data', 'connection_test'));
@@ -88,7 +88,9 @@ export async function testFirestoreConnection() {
     }
   }
 }
-testFirestoreConnection();
+if (typeof window !== 'undefined') {
+  testFirestoreConnection();
+}
 
 // Strip any credential fields before exposing or persisting UserAccount objects
 export const sanitizeUserAccount = (raw: any): UserAccount => {

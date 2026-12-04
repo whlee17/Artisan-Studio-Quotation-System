@@ -2663,6 +2663,20 @@ const APP_CHANGELOG = [
     details: [
       '修復登入與憑證持久化問題 (Encrypted Firestore Auth Vault & Login Recovery)：新增 AES-256-GCM 加密之雲端憑證保險庫 auth_vault，確保密碼雜湊與工作階段金鑰於容器重啟、快照還原及 Serverless 冷啟動後永久保留；移除容易受瀏覽器自動填充誤觸鎖定的隱形蜜罐欄位並清除舊版鎖定快取，於尚未建立管理員憑證時顯示 ADMIN_PASSCODE 登入引導提示。'
     ]
+  },
+  {
+    version: '3.2.86',
+    date: '2026-12-04',
+    details: [
+      '強化 Vercel Serverless 登入診斷與金鑰保護 (Vercel Env Diagnostics & Lockout Guard)：防止 Vercel 缺少或未同步 SESSION_SECRET / ADMIN_PASSCODE / CRON_SECRET 環境變數時誤觸首次初始化、寫入臨時金鑰加密憑證或累積錯誤次數鎖定；後端改回傳 HTTP 503 明確指引，前端於登入畫面顯示環境變數同步提示。'
+    ]
+  },
+  {
+    version: '3.2.87',
+    date: '2026-12-04',
+    details: [
+      '優化 Vercel 冷啟動與跨環境金鑰自動遷移 (Serverless Vault Optimization & Auto-Rekey)：並行化初始化檢查避免 Vercel 10 秒超時；支援設定 SESSION_SECRET 後自動將舊金鑰加密之 auth_vault 憑證無痛重加密升級，並於「帳號管理」新增一鍵同步金鑰按鈕；修正非 JSON 或 HTTP 404/405 錯誤誤計密碼失敗次數之問題。'
+    ]
   }
 ];
 
@@ -4394,6 +4408,12 @@ export default function App() {
   const [needsAdminSetup, setNeedsAdminSetup] = useState<boolean>(false);
   const [hasVaultAdmin, setHasVaultAdmin] = useState<boolean>(true);
   const [hasEnvAdminPasscode, setHasEnvAdminPasscode] = useState<boolean>(false);
+  const [vaultKeyMismatch, setVaultKeyMismatch] = useState<boolean>(false);
+  const [missingServerSecret, setMissingServerSecret] = useState<boolean>(false);
+  const [hasSessionSecret, setHasSessionSecret] = useState<boolean>(false);
+  const [setupStatusError, setSetupStatusError] = useState<string | null>(null);
+  const [rekeyVaultLoading, setRekeyVaultLoading] = useState<boolean>(false);
+  const [rekeyVaultSummary, setRekeyVaultSummary] = useState<string | null>(null);
   const [setupUsername, setSetupUsername] = useState<string>('whlee');
   const [setupDisplayName, setSetupDisplayName] = useState<string>('管理員 whlee');
   const [setupPassword, setSetupPassword] = useState<string>('');
@@ -5058,19 +5078,39 @@ export default function App() {
     setIsLoading(false);
 
     fetch('/api/auth/setup-status')
-      .then(res => res.ok ? res.json() : null)
-      .then(data => {
-        if (data && typeof data.needsAdminSetup === 'boolean') {
+      .then(async (res) => {
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          setSetupStatusError(data?.message || `後端驗證服務異常 (HTTP ${res.status})，請檢查 Vercel Function 日誌與環境變數設定。`);
+          return;
+        }
+        if (!data || typeof data !== 'object' || typeof data.success !== 'boolean') {
+          setSetupStatusError('偵測到 /api/auth/setup-status 未回傳有效 JSON（請檢查 Vercel /api Serverless Function 路由與重新部署）。');
+          return;
+        }
+        setSetupStatusError(null);
+        if (typeof data.needsAdminSetup === 'boolean') {
           setNeedsAdminSetup(data.needsAdminSetup);
         }
-        if (data && typeof data.hasVaultAdmin === 'boolean') {
+        if (typeof data.hasVaultAdmin === 'boolean') {
           setHasVaultAdmin(data.hasVaultAdmin);
         }
-        if (data && typeof data.hasEnvAdminPasscode === 'boolean') {
+        if (typeof data.hasEnvAdminPasscode === 'boolean') {
           setHasEnvAdminPasscode(data.hasEnvAdminPasscode);
         }
+        if (typeof data.hasSessionSecret === 'boolean') {
+          setHasSessionSecret(data.hasSessionSecret);
+        }
+        if (typeof data.vaultKeyMismatch === 'boolean') {
+          setVaultKeyMismatch(data.vaultKeyMismatch);
+        }
+        if (typeof data.missingServerSecret === 'boolean') {
+          setMissingServerSecret(data.missingServerSecret);
+        }
       })
-      .catch(() => {});
+      .catch(() => {
+        setSetupStatusError('無法連線至 /api/auth 驗證端點，請確認部署網域之 Serverless API 正常運行。');
+      });
 
     initSharedDataIfEmpty(DEFAULT_CATEGORIES, DEFAULT_STANDARD_ITEMS, DEFAULT_SETTINGS).catch(e => console.warn('Skipped shared data init:', e));
 
@@ -5861,7 +5901,7 @@ export default function App() {
           password: loginPassword
         })
       });
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json().catch(() => null);
 
       if (res.ok && data?.success && data?.token && data?.user) {
         try {
@@ -5879,6 +5919,12 @@ export default function App() {
         setLoginUsername('');
         setLoginPassword('');
         setNotification({ message: `登入成功！歡迎回來，${sanitizedUser.displayName}。`, type: 'success' });
+      } else if (!data || typeof data !== 'object' || res.status >= 500 || res.status === 404 || res.status === 405) {
+        // Server/Vercel routing, environment, or vault key configuration errors must NOT count as failed password attempts
+        setLoginError(
+          data?.message ||
+          `伺服器驗證端點異常 (HTTP ${res.status})：請確認 Vercel 已正確部署 /api Serverless Function 並設定環境變數。`
+        );
       } else {
         const nextAttempts = typeof data?.failedAttempts === 'number' ? data.failedAttempts : failedAttemptsCount + 1;
         setFailedAttemptsCount(nextAttempts);
@@ -12224,7 +12270,27 @@ ${stagesText}${voText}
               </form>
             ) : (
             <form onSubmit={handleLogin} className="space-y-5">
-              {!hasVaultAdmin && hasEnvAdminPasscode && (
+              {(missingServerSecret || vaultKeyMismatch || setupStatusError) ? (
+                <div className="p-3.5 bg-amber-50 border border-amber-300 text-amber-900 rounded-xl text-xs leading-relaxed space-y-1.5">
+                  <div className="font-bold flex items-center gap-1.5 text-amber-800">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>
+                      {vaultKeyMismatch
+                        ? '雲端憑證保險庫金鑰未同步'
+                        : missingServerSecret
+                          ? 'Vercel 伺服器尚未設定驗證金鑰'
+                          : '伺服器驗證連線診斷'}
+                    </span>
+                  </div>
+                  <p className="text-2xs text-amber-800 leading-relaxed">
+                    {setupStatusError
+                      ? setupStatusError
+                      : vaultKeyMismatch
+                        ? '系統偵測到 Firestore 已有加密的員工憑證，但目前環境的金鑰組合無法解密。請於 AI Studio Secrets 與 Vercel Environment Variables 同時加入同一組 SESSION_SECRET 後重新整理 AI Studio 一次（系統會自動為全體帳號重新加密），再於 Vercel Redeploy；若 Vercel 已設定相同 ADMIN_PASSCODE，亦可先以 whlee 及 ADMIN_PASSCODE 緊急登入。'
+                        : '此 Vercel 部署尚未設定持久化的伺服器金鑰環境變數。請於 Vercel Environment Variables 新增 SESSION_SECRET 與 ADMIN_PASSCODE（建議與 AI Studio 相同）並重新部署後即可登入。'}
+                  </p>
+                </div>
+              ) : (!hasVaultAdmin && hasEnvAdminPasscode) && (
                 <div className="p-3.5 bg-amber-50 border border-amber-200 text-amber-900 rounded-xl text-xs leading-relaxed space-y-1">
                   <div className="font-bold flex items-center gap-1.5">
                     <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0" />
@@ -19731,6 +19797,53 @@ ${stagesText}${voText}
                           作為系統最高管理員，您可以安全地建立、管理或變更員工帳號。可搜尋並篩選過濾，亦可隨時為其重設密碼或修改身分與顯示姓名。
                         </p>
                       </div>
+                    </div>
+
+                    {/* Cross-platform (Vercel / AI Studio) auth_vault key sync banner */}
+                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                          <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                          <span>Vercel 跨平台憑證金鑰同步狀態</span>
+                          <span className={`px-2 py-0.5 rounded-full text-3xs font-bold ${hasSessionSecret ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                            {hasSessionSecret ? '已啟用 SESSION_SECRET' : '未設定 SESSION_SECRET'}
+                          </span>
+                        </div>
+                        <p className="text-3xs text-slate-500 leading-relaxed">
+                          {hasSessionSecret
+                            ? '請確認 Vercel Environment Variables 已設定完全相同的 SESSION_SECRET，並點擊右側按鈕確保所有員工憑證已使用該金鑰同步加密。'
+                            : '若需部署至 Vercel 並免除 CRON_SECRET 差異問題，建議於 AI Studio Secrets 與 Vercel Environment Variables 同時加入同一組 SESSION_SECRET，再點擊右側按鈕同步。'}
+                        </p>
+                        {rekeyVaultSummary && (
+                          <p className="text-3xs font-bold text-emerald-700 pt-0.5">{rekeyVaultSummary}</p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={rekeyVaultLoading}
+                        onClick={async () => {
+                          setRekeyVaultLoading(true);
+                          setRekeyVaultSummary(null);
+                          try {
+                            const r = await authFetch('/api/accounts/rekey-vault', { method: 'POST' });
+                            const j = await r.json().catch(() => null);
+                            if (r.ok && j?.success) {
+                              setRekeyVaultSummary(j.message);
+                              setHasSessionSecret(Boolean(j.hasSessionSecret));
+                              showToast(j.message, 'success');
+                            } else {
+                              showToast(j?.message || '同步憑證金鑰失敗', 'error');
+                            }
+                          } catch {
+                            showToast('無法連線至伺服器執行金鑰同步', 'error');
+                          } finally {
+                            setRekeyVaultLoading(false);
+                          }
+                        }}
+                        className="px-3 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-2xs font-bold shrink-0 cursor-pointer disabled:opacity-50"
+                      >
+                        {rekeyVaultLoading ? '同步中...' : '同步加密保險庫金鑰'}
+                      </button>
                     </div>
 
                     {/* Overview stats cards */}

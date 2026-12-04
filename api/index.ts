@@ -17,6 +17,7 @@ import {
   listAccountsSanitized,
   loadServerDB,
   recordFailedLoginAttempt,
+  rekeyAllVaultAccountsToPrimaryKey,
   resolveVerifiedUserFromToken,
   sanitizeUserForClient,
   sanitizeUserForDirectory,
@@ -29,7 +30,14 @@ import { doc, updateDoc } from 'firebase/firestore';
 import { UserAccount } from '../src/types';
 
 const app = express();
-app.use(express.json());
+app.use((req, _res, next) => {
+  const desc = Object.getOwnPropertyDescriptor(req, 'body');
+  if (desc && 'value' in desc && desc.value && typeof desc.value === 'object') {
+    (req as any)._body = true;
+  }
+  next();
+});
+app.use(express.json({ limit: '10mb' }));
 
 // Anti-DDoS / Rate Limiting Middleware (IP Sliding Window)
 const requestCounts = new Map<string, { count: number; resetAt: number }>();
@@ -65,7 +73,8 @@ app.use((req, res, next) => {
 // Strict Same-Origin / Configured App-Origin CORS (never wildcard * on authenticated routes)
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  const host = req.headers['x-forwarded-host'] || req.headers.host;
+  const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+  const host = rawHost.split(',')[0].trim();
   const allowedAppUrl = (process.env.APP_URL || '').trim();
   const isAllowedOrigin =
     Boolean(origin) &&
@@ -136,7 +145,13 @@ app.post('/api/auth/setup-admin', async (req, res) => {
     res.json({ success: true, token: result.token, user: result.user });
   } catch (err: any) {
     const msg = err?.message || '管理員初始化失敗';
-    res.status(msg.includes('已完成初始化') ? 409 : 400).json({ success: false, message: msg });
+    const statusCode =
+      msg.includes('已完成初始化')
+        ? 409
+        : msg.includes('加密金鑰') || msg.includes('環境變數')
+          ? 503
+          : 400;
+    res.status(statusCode).json({ success: false, message: msg });
   }
 });
 
@@ -162,13 +177,29 @@ app.post('/api/auth/login', async (req, res) => {
 
   const startedAt = Date.now();
   try {
-    const session = await verifyUserCredentialsAndIssueSession(normUsername, password);
+    const result = await verifyUserCredentialsAndIssueSession(normUsername, password);
     const elapsed = Date.now() - startedAt;
     if (elapsed < 300) {
       await new Promise((r) => setTimeout(r, 300 - elapsed));
     }
 
-    if (!session) {
+    if (result.status === 'missing_server_secret') {
+      return res.status(503).json({
+        success: false,
+        code: 'MISSING_SERVER_SECRET',
+        message: 'Vercel 伺服器尚未設定驗證金鑰環境變數（請於 Vercel Environment Variables 設定 SESSION_SECRET，或與原環境相同的 ADMIN_PASSCODE 與 CRON_SECRET 後重新部署）。'
+      });
+    }
+
+    if (result.status === 'vault_key_mismatch') {
+      return res.status(503).json({
+        success: false,
+        code: 'VAULT_KEY_MISMATCH',
+        message: '雲端憑證保險庫金鑰與目前 Vercel 環境變數不一致！請確認 Vercel 已設定與原環境完全相同的 SESSION_SECRET / ADMIN_PASSCODE / CRON_SECRET 並重新部署。'
+      });
+    }
+
+    if (result.status !== 'ok') {
       const failState = recordFailedLoginAttempt(attemptKey);
       return res.status(failState.locked ? 429 : 401).json({
         success: false,
@@ -180,8 +211,9 @@ app.post('/api/auth/login', async (req, res) => {
     }
 
     clearFailedLoginAttempts(attemptKey);
-    res.json({ success: true, token: session.token, user: session.user });
+    res.json({ success: true, token: result.token, user: result.user });
   } catch (err: any) {
+    console.error('[Vercel Auth] Login error:', err);
     res.status(500).json({ success: false, message: '登入驗證時發生伺服器錯誤' });
   }
 });
@@ -329,6 +361,21 @@ app.post('/api/accounts/batch-permissions', authenticateUser, requireAdmin, asyn
     res.json({ success: true, message: '批量權限更新完成' });
   } catch (err: any) {
     res.status(400).json({ success: false, message: err?.message || '批量更新權限失敗' });
+  }
+});
+
+app.post('/api/accounts/rekey-vault', authenticateUser, requireAdmin, async (_req, res) => {
+  try {
+    const result = await rekeyAllVaultAccountsToPrimaryKey();
+    res.json({
+      success: true,
+      ...result,
+      message: result.hasSessionSecret
+        ? `已完成憑證金鑰同步檢查：共 ${result.totalUsers} 個帳號（已重新加密 ${result.rekeyedCount}、已對齊 ${result.alreadyPrimaryCount}、無法解密 ${result.unreadableCount}）。`
+        : '目前 Vercel 尚未設定 SESSION_SECRET 環境變數。'
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, message: err?.message || '同步憑證金鑰失敗' });
   }
 });
 

@@ -1,5 +1,15 @@
 {
-  "accounts": [],
+  "accounts": [
+    {
+      "username": "whlee",
+      "passwordHash": "scrypt$41450b1e9f0e507132f84f00dbf7e062$5a00f0d6f8e4bd6d0891108df60b50d8321a04d3c0da0b5a6563f2296f3f8e834a7a8365cd43ea1ae1a550b6f87a8cce46577a1e6b3f058cf749d14cabeb7c4f",
+      "role": "admin",
+      "displayName": "Louis",
+      "department": "sales",
+      "createdAt": "2026-07-09T15:44:25.030Z",
+      "updatedAt": "2026-12-04T17:37:01.455Z"
+    }
+  ],
   "quotes": [],
   "categories": [
     "打拆工程",
@@ -56,57 +66,232 @@
       }
     ],
     "電力": [
-      { "name": "TV", "unit": "個", "priceRange": "800", "defaultRemark": "新造電視訊號插座" },
-      { "name": "上網喉位", "unit": "個", "priceRange": "800", "defaultRemark": "新造網絡數據插座" },
-      { "name": "AV槽出線位", "unit": "個", "priceRange": "1600", "defaultRemark": "電視機底新拉影音穿線槽" },
-      { "name": "電箱改位", "unit": "個", "priceRange": "1500", "defaultRemark": "原有配電箱移位或高度調整" },
-      { "name": "13A單蘇", "unit": "個", "priceRange": "750", "defaultRemark": "新造 13A 單位插座" },
-      { "name": "13A雙蘇", "unit": "個", "priceRange": "1120", "defaultRemark": "新造 13A 雙位插座(孖蘇)" },
-      { "name": "燈位", "unit": "個", "priceRange": "750", "defaultRemark": "新造天花燈位連雙路開關" },
-      { "name": "20A燈曲", "unit": "個", "priceRange": "1500", "defaultRemark": "新造冷氣或熱水爐 20A 專用開關" },
-      { "name": "電箱", "unit": "項", "priceRange": "5000", "defaultRemark": "新造大電箱(連工包料)" }
+      {
+        "name": "TV",
+        "unit": "個",
+        "priceRange": "800",
+        "defaultRemark": "新造電視訊號插座"
+      },
+      {
+        "name": "上網喉位",
+        "unit": "個",
+        "priceRange": "800",
+        "defaultRemark": "新造網絡數據插座"
+      },
+      {
+        "name": "AV槽出線位",
+        "unit": "個",
+        "priceRange": "1600",
+        "defaultRemark": "電視機底新拉影音穿線槽"
+      },
+      {
+        "name": "電箱改位",
+        "unit": "個",
+        "priceRange": "1500",
+        "defaultRemark": "原有配電箱移位或高度調整"
+      },
+      {
+        "name": "13A單蘇",
+        "unit": "個",
+        "priceRange": "750",
+        "defaultRemark": "新造 13A 單位插座"
+      },
+      {
+        "name": "13A雙蘇",
+        "unit": "個",
+        "priceRange": "1120",
+        "defaultRemark": "新造 13A 雙位插座(孖蘇)"
+      },
+      {
+        "name": "燈位",
+        "unit": "個",
+        "priceRange": "750",
+        "defaultRemark": "新造天花燈位連雙路開關"
+      },
+      {
+        "name": "20A燈曲",
+        "unit": "個",
+        "priceRange": "1500",
+        "defaultRemark": "新造冷氣或熱水爐 20A 專用開關"
+      },
+      {
+        "name": "電箱",
+        "unit": "項",
+        "priceRange": "5000",
+        "defaultRemark": "新造大電箱(連工包料)"
+      }
     ],
     "泥水": [
-      { "name": "地台鋪磚", "unit": "平方呎", "priceRange": "85", "defaultRemark": "盪地台+鋪磚 (包沙,泥,連人工) (不包磁磚)實際面積以平方呎計算（600x600mm / 1200x200mm或以下）" },
-      { "name": "牆地鋪磚", "unit": "平方呎", "priceRange": "88", "defaultRemark": "廚房/浴室牆身地台盪平及鋪貼防滑磚（不包磁磚）" },
-      { "name": "浴室防水", "unit": "項", "priceRange": "3000", "defaultRemark": "浴室牆地新造三層防水底漆工程" },
-      { "name": "廚房防水", "unit": "項", "priceRange": "2500", "defaultRemark": "廚房洗水槽周圍新造防潮防水工程" },
-      { "name": "企缸", "unit": "項", "priceRange": "300", "defaultRemark": "新造泥水石屎企缸基座及浴屏擋水石屎膊" }
+      {
+        "name": "地台鋪磚",
+        "unit": "平方呎",
+        "priceRange": "85",
+        "defaultRemark": "盪地台+鋪磚 (包沙,泥,連人工) (不包磁磚)實際面積以平方呎計算（600x600mm / 1200x200mm或以下）"
+      },
+      {
+        "name": "牆地鋪磚",
+        "unit": "平方呎",
+        "priceRange": "88",
+        "defaultRemark": "廚房/浴室牆身地台盪平及鋪貼防滑磚（不包磁磚）"
+      },
+      {
+        "name": "浴室防水",
+        "unit": "項",
+        "priceRange": "3000",
+        "defaultRemark": "浴室牆地新造三層防水底漆工程"
+      },
+      {
+        "name": "廚房防水",
+        "unit": "項",
+        "priceRange": "2500",
+        "defaultRemark": "廚房洗水槽周圍新造防潮防水工程"
+      },
+      {
+        "name": "企缸",
+        "unit": "項",
+        "priceRange": "300",
+        "defaultRemark": "新造泥水石屎企缸基座及浴屏擋水石屎膊"
+      }
     ],
     "木鋁門窗": [
-      { "name": "實心木門", "unit": "扇", "priceRange": "4300", "defaultRemark": "安裝單扇大門實心木門（包括門框及門手柄）" },
-      { "name": "趟門", "unit": "扇", "priceRange": "500", "defaultRemark": "吊軌木質或鋼框玻璃大拉門安裝工時" },
-      { "name": "鋁天花", "unit": "項", "priceRange": "4000", "defaultRemark": "廚房/浴室安裝防潮針孔鋁片天花連 LED 筒燈" },
-      { "name": "浴室浴屏", "unit": "項", "priceRange": "500", "defaultRemark": "安裝浴室鋼化玻璃拉門浴屏" }
+      {
+        "name": "實心木門",
+        "unit": "扇",
+        "priceRange": "4300",
+        "defaultRemark": "安裝單扇大門實心木門（包括門框及門手柄）"
+      },
+      {
+        "name": "趟門",
+        "unit": "扇",
+        "priceRange": "500",
+        "defaultRemark": "吊軌木質或鋼框玻璃大拉門安裝工時"
+      },
+      {
+        "name": "鋁天花",
+        "unit": "項",
+        "priceRange": "4000",
+        "defaultRemark": "廚房/浴室安裝防潮針孔鋁片天花連 LED 筒燈"
+      },
+      {
+        "name": "浴室浴屏",
+        "unit": "項",
+        "priceRange": "500",
+        "defaultRemark": "安裝浴室鋼化玻璃拉門浴屏"
+      }
     ],
     "油漆": [
-      { "name": "全屋油漆", "unit": "項", "priceRange": "22800", "defaultRemark": "全屋牆身及天花鏟底、批灰三次，並塗刷五合一立邦漆三遍" }
+      {
+        "name": "全屋油漆",
+        "unit": "項",
+        "priceRange": "22800",
+        "defaultRemark": "全屋牆身及天花鏟底、批灰三次，並塗刷五合一立邦漆三遍"
+      }
     ],
     "雜項": [
-      { "name": "現場保護", "unit": "項", "priceRange": "1500", "defaultRemark": "裝修前用珍珠棉/夾板保護公用電梯大堂、屋內現有地板" },
-      { "name": "安裝龍頭", "unit": "個", "priceRange": "500", "defaultRemark": "安裝冷熱面盆、廚房星盆或淋浴花灑水龍頭" },
-      { "name": "完工清潔", "unit": "項", "priceRange": "300", "defaultRemark": "全部工序完成後的專業深度除甲醛、粉塵清潔" }
+      {
+        "name": "現場保護",
+        "unit": "項",
+        "priceRange": "1500",
+        "defaultRemark": "裝修前用珍珠棉/夾板保護公用電梯大堂、屋內現有地板"
+      },
+      {
+        "name": "安裝龍頭",
+        "unit": "個",
+        "priceRange": "500",
+        "defaultRemark": "安裝冷熱面盆、廚房星盆或淋浴花灑水龍頭"
+      },
+      {
+        "name": "完工清潔",
+        "unit": "項",
+        "priceRange": "300",
+        "defaultRemark": "全部工序完成後的專業深度除甲醛、粉塵清潔"
+      }
     ],
     "廚房傢俬": [
-      { "name": "地櫃", "unit": "直呎", "priceRange": "980", "defaultRemark": "新造廚房訂製高級防潮板地櫃（連優質木門/緩衝門鉸）" },
-      { "name": "吊櫃", "unit": "直呎", "priceRange": "980", "defaultRemark": "新造廚房訂製防潮板吊櫃\n無拉手極簡外型" },
-      { "name": "石英石台面", "unit": "直呎", "priceRange": "980", "defaultRemark": "訂製 20mm 厚高耐磨石英石櫥櫃枱面" },
-      { "name": "開石孔", "unit": "個", "priceRange": "500", "defaultRemark": "石材面開洗手盆/煤氣爐安裝孔" }
+      {
+        "name": "地櫃",
+        "unit": "直呎",
+        "priceRange": "980",
+        "defaultRemark": "新造廚房訂製高級防潮板地櫃（連優質木門/緩衝門鉸）"
+      },
+      {
+        "name": "吊櫃",
+        "unit": "直呎",
+        "priceRange": "980",
+        "defaultRemark": "新造廚房訂製防潮板吊櫃\n無拉手極簡外型"
+      },
+      {
+        "name": "石英石台面",
+        "unit": "直呎",
+        "priceRange": "980",
+        "defaultRemark": "訂製 20mm 厚高耐磨石英石櫥櫃枱面"
+      },
+      {
+        "name": "開石孔",
+        "unit": "個",
+        "priceRange": "500",
+        "defaultRemark": "石材面開洗手盆/煤氣爐安裝孔"
+      }
     ],
     "浴室傢俬": [
-      { "name": "地櫃/吊櫃/台面", "unit": "直呎", "priceRange": "980", "defaultRemark": "浴室防水材質洗手台地櫃連鏡櫃" },
-      { "name": "開石孔", "unit": "個", "priceRange": "500", "defaultRemark": "浴室石材檯面盆孔開孔加工費" }
+      {
+        "name": "地櫃/吊櫃/台面",
+        "unit": "直呎",
+        "priceRange": "980",
+        "defaultRemark": "浴室防水材質洗手台地櫃連鏡櫃"
+      },
+      {
+        "name": "開石孔",
+        "unit": "個",
+        "priceRange": "500",
+        "defaultRemark": "浴室石材檯面盆孔開孔加工費"
+      }
     ],
     "客廳傢俬": [
-      { "name": "鞋櫃/餐邊櫃", "unit": "直呎", "priceRange": "1800", "defaultRemark": "訂製多功能客廳鞋櫃、頂天立地玄關儲物櫃（板材E1級）" },
-      { "name": "電視櫃", "unit": "直呎", "priceRange": "900", "defaultRemark": "客廳訂製懸空造型木工電視矮櫃" },
-      { "name": "加高費", "unit": "直呎", "priceRange": "300", "defaultRemark": "傢俬高度超過預設 8 呎之超高板材施工追加算" }
+      {
+        "name": "鞋櫃/餐邊櫃",
+        "unit": "直呎",
+        "priceRange": "1800",
+        "defaultRemark": "訂製多功能客廳鞋櫃、頂天立地玄關儲物櫃（板材E1級）"
+      },
+      {
+        "name": "電視櫃",
+        "unit": "直呎",
+        "priceRange": "900",
+        "defaultRemark": "客廳訂製懸空造型木工電視矮櫃"
+      },
+      {
+        "name": "加高費",
+        "unit": "直呎",
+        "priceRange": "300",
+        "defaultRemark": "傢俬高度超過預設 8 呎之超高板材施工追加算"
+      }
     ],
     "房間傢俬": [
-      { "name": "油壓床", "unit": "張", "priceRange": "5400起", "defaultRemark": "主人房精製氣壓高箱儲物油壓床 (4呎半 / 5呎)" },
-      { "name": "衣櫃", "unit": "直呎", "priceRange": "1300", "defaultRemark": "房中訂製通頂推拉滑軌大衣櫃，內部含不銹鋼掛衣杆與九宮格抽屜" },
-      { "name": "床頭櫃", "unit": "直呎", "priceRange": "700", "defaultRemark": "訂製床頭兩側懸空插座配線格矮斗櫃" },
-      { "name": "櫃桶", "unit": "個", "priceRange": "160", "defaultRemark": "抽屜加設阻尼三節路軌五金件費用" }
+      {
+        "name": "油壓床",
+        "unit": "張",
+        "priceRange": "5400起",
+        "defaultRemark": "主人房精製氣壓高箱儲物油壓床 (4呎半 / 5呎)"
+      },
+      {
+        "name": "衣櫃",
+        "unit": "直呎",
+        "priceRange": "1300",
+        "defaultRemark": "房中訂製通頂推拉滑軌大衣櫃，內部含不銹鋼掛衣杆與九宮格抽屜"
+      },
+      {
+        "name": "床頭櫃",
+        "unit": "直呎",
+        "priceRange": "700",
+        "defaultRemark": "訂製床頭兩側懸空插座配線格矮斗櫃"
+      },
+      {
+        "name": "櫃桶",
+        "unit": "個",
+        "priceRange": "160",
+        "defaultRemark": "抽屜加設阻尼三節路軌五金件費用"
+      }
     ]
   },
   "settings": {

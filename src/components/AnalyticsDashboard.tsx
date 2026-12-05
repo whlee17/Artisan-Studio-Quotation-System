@@ -33,6 +33,7 @@ interface AnalyticsDashboardProps {
   migrateQuotation: (quote: Quotation) => Quotation;
   onOpenQuotation?: (quote: Quotation) => void;
   onNavigateTab?: (tab: 'contracts' | 'payments' | 'd_orders') => void;
+  onOpenAuditExport?: () => void;
 }
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string; border: string }> = {
@@ -54,6 +55,7 @@ export function AnalyticsDashboard({
   migrateQuotation,
   onOpenQuotation,
   onNavigateTab,
+  onOpenAuditExport,
 }: AnalyticsDashboardProps) {
   const [scopeFilter, setScopeFilter] = useState<'all' | 'contracted' | 'completed'>('all');
   const [selectedUserFilter, setSelectedUserFilter] = useState<string>('all');
@@ -371,6 +373,18 @@ export function AnalyticsDashboard({
                 </option>
               ))}
             </select>
+          )}
+
+          {onOpenAuditExport && (
+            <button
+              type="button"
+              onClick={onOpenAuditExport}
+              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-black transition-colors cursor-pointer flex items-center gap-1.5 shadow-sm"
+              title="匯出所有已簽約A單之會計 Audit 審計 Excel 報告"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>A單 Audit 報告 (Excel)</span>
+            </button>
           )}
         </div>
       </div>

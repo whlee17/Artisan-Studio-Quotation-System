@@ -23,6 +23,7 @@ import { InternalChecklist } from './components/InternalChecklist';
 import { AnalyticsDashboard } from './components/AnalyticsDashboard';
 import { DatabaseManagerModal } from './components/DatabaseManagerModal';
 import { SystemManualModal } from './components/SystemManualModal';
+import { AOrderAuditExportModal } from './components/AOrderAuditExportModal';
 import EngineeringToolsDashboard from './components/EngineeringToolsDashboard';
 import EngineeringTeamsDashboard from './components/EngineeringTeamsDashboard';
 import HolidayManagementPage from './components/HolidayManagementPage';
@@ -2655,6 +2656,20 @@ const APP_CHANGELOG = [
     details: [
       '重設所有人員 Firebase 密碼為 0608 (Reset All Personnel Firebase Passwords to 0608)：同步 Firestore 雲端所有人員帳戶密碼為 0608，並更新預設管理員與離線備援密碼設定，同時於帳戶管理頁面新增「一鍵重設全員密碼為 0608」管理功能。'
     ]
+  },
+  {
+    version: '3.2.85',
+    date: '2026-12-04',
+    details: [
+      '新增「A單會計 Audit 審計報告 Excel 匯出」功能 (A-Order Accounting Audit Excel Export)：於「收款進度」、「報價總覽」及「營銷數據」頁面新增一鍵開啟 Audit 報表匯出視窗，完整涵蓋所有已簽約之後階段（已簽約、施工中、施工完成、完工結清），支援輸出多工作表 .xlsx 檔案（含「A單合約總表」、「每期收款明細 Audit」、「每期銀碼橫向對照」、「工程進度明細」、「後加工程 VO 彙總」及「會計彙總摘要」），全數金額採純數字格式並預設開啟 Excel AutoFilter，方便會計人員排序、對帳及樞紐分析。'
+    ]
+  },
+  {
+    version: '3.2.86',
+    date: '2026-12-04',
+    details: [
+      '精簡「A單 Audit 報告 (Excel)」功能入口 (Single Entry Point for A-Order Audit Export)：僅保留「營銷數據 Dashboard」頂部標題列之「A單 Audit 報告 (Excel)」按鈕入口，移除收款進度、報價總覽及營銷數據底部明細表之重複入口按鈕。'
+    ]
   }
 ];
 
@@ -4585,6 +4600,7 @@ export default function App() {
   const [editingTemplateName, setEditingTemplateName] = useState<string>('');
   const [newTemplateQuickName, setNewTemplateQuickName] = useState<string>('');
   const [paymentOutstandingFilter, setPaymentOutstandingFilter] = useState<'all' | 'outstanding' | 'fully_paid'>('all');
+  const [isAOrderAuditExportOpen, setIsAOrderAuditExportOpen] = useState<boolean>(false);
   
   // Modal state
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
@@ -16800,7 +16816,7 @@ ${stagesText}${voText}
                   : undefined
               }
             />
-          ) : activeMainTab === 'payments' && currentUser?.role === 'admin' ? (
+          ) : activeMainTab === 'payments' && hasPermission(currentUser, 'page_payments') ? (
             /* --- PAYMENT PROGRESS DASHBOARD (ACCOUNTANT VIEW) --- */
             <div id="payments-progress-dashboard" className="space-y-6">
               {/* Accountant Sub-filters bar */}
@@ -17316,6 +17332,7 @@ ${stagesText}${voText}
                 handleOpenQuotation(quote);
               }}
               onNavigateTab={(tab) => setActiveMainTab(tab)}
+              onOpenAuditExport={() => setIsAOrderAuditExportOpen(true)}
             />
           ) : activeMainTab === 'd_orders' ? (
             /* --- D-ORDER PROGRESS TRACKER (D單進度表) --- */
@@ -24243,6 +24260,30 @@ ${stagesText}${voText}
             </div>
           </div>
         )}
+
+        {/* A-Order Accounting Audit Excel Export Modal */}
+        <AOrderAuditExportModal
+          isOpen={isAOrderAuditExportOpen}
+          onClose={() => setIsAOrderAuditExportOpen(false)}
+          quotations={quotations}
+          dOrders={dOrders}
+          accountsList={accountsList}
+          engineeringTeams={engineeringTeams}
+          publicHolidaysMap={activePublicHolidaysMap}
+          currentUserDisplayName={currentUser?.displayName || currentUser?.username}
+          getQuoteFinancials={getQuoteFinancials}
+          getCombinedVOFinancials={getCombinedVOFinancials}
+          migrateQuotation={migrateQuotation}
+          checkStageOverdue={checkStageOverdue}
+          getStagePaymentDate={getStagePaymentDate}
+          getStatusLabel={getStatusLabel}
+          onExportSuccess={(filename, count) => {
+            showToast(`已成功匯出 A單 Audit 報告：${filename}（共 ${count} 份合約）`, 'success');
+          }}
+          onExportError={(msg) => {
+            showToast(msg, 'error');
+          }}
+        />
       </div>
 
       {/* --- MOBILE BOTTOM TAB BAR --- */}

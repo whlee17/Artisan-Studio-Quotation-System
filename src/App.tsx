@@ -2670,6 +2670,13 @@ const APP_CHANGELOG = [
     details: [
       '精簡「A單 Audit 報告 (Excel)」功能入口 (Single Entry Point for A-Order Audit Export)：僅保留「營銷數據 Dashboard」頂部標題列之「A單 Audit 報告 (Excel)」按鈕入口，移除收款進度、報價總覽及營銷數據底部明細表之重複入口按鈕。'
     ]
+  },
+  {
+    version: '3.2.87',
+    date: '2026-12-06',
+    details: [
+      '「待指派工序」自動分類與批次一次派工 (Categorized Unassigned Steps & Batch Team Dispatch)：將所有未指派工程團隊的工序按工種分類（清拆、水電、泥水、木工覆尺、油漆、木工及傢俬、鋁窗冷氣、雜項潔具、清潔交收等，亦可切換按工序名稱分組），新增分類快速篩選、搜尋及展開／收合；各分類頂部支援選擇團隊「一次過指派整組」或勾選指定單位批次派工，並自動置頂對應工種的推薦團隊。'
+    ]
   }
 ];
 

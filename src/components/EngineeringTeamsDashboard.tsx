@@ -5,7 +5,7 @@ import {
   Copy, Check, Phone, User, MapPin, Hammer, Search, AlertTriangle,
   ChevronLeft, ChevronRight, Building2, FileCode, CheckCircle2, X,
   SlidersHorizontal, ArrowRight, Sparkles, ShieldAlert, FolderOpen, Tags,
-  ArrowUp, ArrowDown
+  ArrowUp, ArrowDown, ChevronDown, ChevronUp, Layers, CheckSquare, Square, Loader2
 } from 'lucide-react';
 import { EngineeringTeam, EngineeringTeamList, Quotation, QuoteSettings, ScheduleStep, UserAccount } from '../types';
 import { getPublicHolidaysMap } from '../lib/holidayManagement';
@@ -44,6 +44,118 @@ export const TEAM_TRADE_PRESETS = [
   '綜合承建團隊',
   '其他專項'
 ];
+
+interface UnassignedStepCategoryRule {
+  id: string;
+  label: string;
+  color: string;
+  order: number;
+  stepKeywords: string[];
+  tradeKeywords: string[];
+}
+
+const UNASSIGNED_STEP_CATEGORY_RULES: UnassignedStepCategoryRule[] = [
+  {
+    id: 'demolition',
+    label: '清拆及保護',
+    color: '#e11d48',
+    order: 1,
+    stepKeywords: ['清拆', '拆卸', '打拆', '保護', '清場', '拆'],
+    tradeKeywords: ['清拆', '保護']
+  },
+  {
+    id: 'mep',
+    label: '水電工程',
+    color: '#2563eb',
+    order: 2,
+    stepKeywords: ['水電', '電工', '電線', '來去水', '水喉', '拉線', '電掣', '喉'],
+    tradeKeywords: ['水電', '電工', '水喉']
+  },
+  {
+    id: 'masonry',
+    label: '泥水鋪磚',
+    color: '#d97706',
+    order: 3,
+    stepKeywords: ['泥水', '鋪磚', '瓷磚', '批盪', '批蕩', '防水', '試水', '瓦仔', '雲石', '石材', '地台'],
+    tradeKeywords: ['泥水', '鋪磚', '瓦仔']
+  },
+  {
+    id: 'measurement',
+    label: '木工覆尺',
+    color: '#7c3aed',
+    order: 4,
+    stepKeywords: ['覆尺', '度尺', '量尺'],
+    tradeKeywords: ['木工', '傢俬', '廚櫃']
+  },
+  {
+    id: 'painting',
+    label: '油漆批灰',
+    color: '#0d9488',
+    order: 5,
+    stepKeywords: ['油漆', '批灰', '髹油', '牆紙', '乳膠漆', '鏟底', '防潮'],
+    tradeKeywords: ['油漆', '批灰']
+  },
+  {
+    id: 'carpentry',
+    label: '木工及傢俬安裝',
+    color: '#ea580c',
+    order: 6,
+    stepKeywords: ['傢俬', '家私', '家具', '木門', '地板', '廚櫃', '衣櫃', '櫥櫃', '木工', '假天花', '暗門'],
+    tradeKeywords: ['木工', '傢俬', '木門', '地板']
+  },
+  {
+    id: 'window_ac',
+    label: '鋁窗及冷氣',
+    color: '#0284c7',
+    order: 7,
+    stepKeywords: ['鋁窗', '玻璃', '浴屏', '冷氣', '通風', '抽氣', '搭棚', '棚架'],
+    tradeKeywords: ['鋁窗', '玻璃', '冷氣', '通風']
+  },
+  {
+    id: 'fixtures',
+    label: '雜項及潔具安裝',
+    color: '#4f46e5',
+    order: 8,
+    stepKeywords: ['雜項', '潔具', '燈具', '掣面', '電器', '五金', '坐廁', '洗手盆', '龍頭', '花灑', '安裝'],
+    tradeKeywords: ['潔具', '五金', '水電', '雜項', '綜合']
+  },
+  {
+    id: 'handover',
+    label: '清潔交收執漏',
+    color: '#059669',
+    order: 9,
+    stepKeywords: ['清潔', '交收', '執漏', '驗收', '執修', '收尾'],
+    tradeKeywords: ['清潔', '綜合', '執漏']
+  }
+];
+
+function classifyUnassignedStep(stepName: string): {
+  id: string;
+  label: string;
+  color: string;
+  order: number;
+  tradeKeywords: string[];
+} {
+  const normalized = (stepName || '').trim();
+  for (const rule of UNASSIGNED_STEP_CATEGORY_RULES) {
+    if (rule.stepKeywords.some(kw => normalized.includes(kw))) {
+      return {
+        id: rule.id,
+        label: rule.label,
+        color: rule.color,
+        order: rule.order,
+        tradeKeywords: rule.tradeKeywords
+      };
+    }
+  }
+  return {
+    id: 'other',
+    label: '其他工序',
+    color: '#475569',
+    order: 99,
+    tradeKeywords: ['綜合', '其他']
+  };
+}
 
 interface EngineeringTeamsDashboardProps {
   currentUser: UserAccount | null;
@@ -139,6 +251,16 @@ export default function EngineeringTeamsDashboard({
   const [isGeneratingImage, setIsGeneratingImage] = useState<boolean>(false);
   const [copiedText, setCopiedText] = useState<boolean>(false);
   const [assigningKey, setAssigningKey] = useState<string | null>(null);
+
+  // Unassigned steps categorization & batch dispatch states
+  const [unassignedGroupMode, setUnassignedGroupMode] = useState<'category' | 'exact'>('category');
+  const [unassignedCategoryFilter, setUnassignedCategoryFilter] = useState<string>('all');
+  const [unassignedSearchQuery, setUnassignedSearchQuery] = useState<string>('');
+  const [collapsedUnassignedGroups, setCollapsedUnassignedGroups] = useState<Record<string, boolean>>({});
+  const [groupBatchTeamSelection, setGroupBatchTeamSelection] = useState<Record<string, string>>({});
+  const [selectedUnassignedByGroup, setSelectedUnassignedByGroup] = useState<Record<string, Record<string, boolean>>>({});
+  const [batchAssigningGroupKey, setBatchAssigningGroupKey] = useState<string | null>(null);
+  const [batchAssignNotice, setBatchAssignNotice] = useState<string | null>(null);
 
   const publicHolidaysMap = useMemo(() => getPublicHolidaysMap(settings), [settings]);
   const todayStr = getTodayDateString();
@@ -290,6 +412,91 @@ export default function EngineeringTeamsDashboard({
       allMonthStepsCount: totalMonthSteps
     };
   }, [resolvedTimelines, teams, targetYear, targetMonth, monthPrefix, publicHolidaysMap]);
+
+  // Active teams sorted & categorized for dispatch dropdowns
+  const activeTeams = useMemo(() => teams.filter(t => t.isActive), [teams]);
+
+  // Grouped unassigned steps (by trade category or exact step name)
+  const unassignedStepGroups = useMemo(() => {
+    const q = unassignedSearchQuery.trim().toLowerCase();
+    const filtered = q
+      ? unassignedMonthSteps.filter(({ quote, step }) => {
+          const orderNo = (quote.internalNumber || quote.id || '').toLowerCase();
+          const addr = (quote.address || '').toLowerCase();
+          const cust = (quote.customerName || '').toLowerCase();
+          const sName = (step.stepName || '').toLowerCase();
+          return orderNo.includes(q) || addr.includes(q) || cust.includes(q) || sName.includes(q);
+        })
+      : unassignedMonthSteps;
+
+    const groupMap = new Map<
+      string,
+      {
+        key: string;
+        label: string;
+        color: string;
+        order: number;
+        tradeKeywords: string[];
+        items: Array<{ quote: Quotation; step: ResolvedEngStep; monthDates: string[]; itemKey: string }>;
+        totalMonthDays: number;
+        distinctUnitsCount: number;
+      }
+    >();
+
+    filtered.forEach(entry => {
+      const cat = classifyUnassignedStep(entry.step.stepName);
+      const exactName = (entry.step.stepName || '').trim() || '未命名工序';
+      const groupKey = unassignedGroupMode === 'category' ? cat.id : `exact:${exactName}`;
+      const label = unassignedGroupMode === 'category' ? cat.label : exactName;
+
+      if (!groupMap.has(groupKey)) {
+        groupMap.set(groupKey, {
+          key: groupKey,
+          label,
+          color: cat.color,
+          order: cat.order,
+          tradeKeywords: cat.tradeKeywords,
+          items: [],
+          totalMonthDays: 0,
+          distinctUnitsCount: 0
+        });
+      }
+      const grp = groupMap.get(groupKey)!;
+      grp.items.push({
+        ...entry,
+        itemKey: `${entry.quote.id}-${entry.step.stepIndex}`
+      });
+      grp.totalMonthDays += entry.monthDates.length;
+    });
+
+    const groups = Array.from(groupMap.values()).map(grp => {
+      const unitIds = new Set(grp.items.map(i => i.quote.id));
+      grp.distinctUnitsCount = unitIds.size;
+      grp.items.sort((a, b) => a.step.startDate.localeCompare(b.step.startDate));
+      return grp;
+    });
+
+    groups.sort((a, b) => {
+      if (a.order !== b.order) return a.order - b.order;
+      return b.items.length - a.items.length || a.label.localeCompare(b.label, 'zh-Hant');
+    });
+
+    return groups;
+  }, [unassignedMonthSteps, unassignedSearchQuery, unassignedGroupMode]);
+
+  // Visible unassigned groups after category pill filter
+  const visibleUnassignedGroups = useMemo(() => {
+    if (unassignedCategoryFilter === 'all') return unassignedStepGroups;
+    const matched = unassignedStepGroups.filter(g => g.key === unassignedCategoryFilter);
+    return matched.length > 0 ? matched : unassignedStepGroups;
+  }, [unassignedStepGroups, unassignedCategoryFilter]);
+
+  const effectiveUnassignedFilter = useMemo(() => {
+    if (unassignedCategoryFilter === 'all') return 'all';
+    return unassignedStepGroups.some(g => g.key === unassignedCategoryFilter)
+      ? unassignedCategoryFilter
+      : 'all';
+  }, [unassignedCategoryFilter, unassignedStepGroups]);
 
   // Build 7-column calendar cells for target month (Sun-Sat)
   const calendarWeeks = useMemo(() => {
@@ -616,6 +823,115 @@ export default function EngineeringTeamsDashboard({
     } finally {
       setAssigningKey(null);
     }
+  };
+
+  // Batch assign a team to multiple steps (safely grouped by quotation id to avoid stale overwrites)
+  const handleBatchAssignGroupSteps = async (
+    groupKey: string,
+    groupLabel: string,
+    items: Array<{ quote: Quotation; step: ResolvedEngStep; itemKey: string }>,
+    teamId: string
+  ) => {
+    if (!onUpdateQuotationSteps || !canManageTeams || !teamId || items.length === 0) return;
+    const team = teamsById[teamId];
+    if (!team) return;
+
+    setBatchAssigningGroupKey(groupKey);
+    setBatchAssignNotice(null);
+    try {
+      const updatesByQuote = new Map<string, { quote: Quotation; stepIndices: Set<number> }>();
+      items.forEach(({ quote, step }) => {
+        if (!updatesByQuote.has(quote.id)) {
+          updatesByQuote.set(quote.id, { quote, stepIndices: new Set<number>() });
+        }
+        updatesByQuote.get(quote.id)!.stepIndices.add(step.stepIndex);
+      });
+
+      for (const { quote, stepIndices } of updatesByQuote.values()) {
+        const updatedSteps = (quote.scheduleSteps || []).map((st, idx) =>
+          stepIndices.has(idx)
+            ? {
+                ...st,
+                teamId: team.id,
+                teamName: team.name,
+                teamIds: [team.id],
+                teamNames: [team.name]
+              }
+            : st
+        );
+        await onUpdateQuotationSteps(quote.id, updatedSteps);
+      }
+
+      // Clear selections for this group after successful batch dispatch
+      setSelectedUnassignedByGroup(prev => {
+        const next = { ...prev };
+        delete next[groupKey];
+        return next;
+      });
+      setGroupBatchTeamSelection(prev => {
+        const next = { ...prev };
+        delete next[groupKey];
+        return next;
+      });
+      setBatchAssignNotice(
+        `已成功將「${groupLabel}」共 ${items.length} 項工序一次指派予「${team.name}」`
+      );
+    } finally {
+      setBatchAssigningGroupKey(null);
+    }
+  };
+
+  // Helper: render team <optgroup> options prioritizing teams matching the step category's trade
+  const renderGroupedTeamOptions = (tradeKeywords: string[]) => {
+    const recommended: EngineeringTeam[] = [];
+    const othersByTrade = new Map<string, EngineeringTeam[]>();
+
+    activeTeams.forEach(t => {
+      const tradeStr = (t.trade || '').toLowerCase();
+      const nameStr = (t.name || '').toLowerCase();
+      const listNames = getTeamListIds(t, teamListsById)
+        .map(lid => teamListsById[lid]?.name || '')
+        .join(' ')
+        .toLowerCase();
+
+      const isRecommended = tradeKeywords.some(kw => {
+        const k = kw.toLowerCase();
+        return tradeStr.includes(k) || nameStr.includes(k) || listNames.includes(k);
+      });
+
+      if (isRecommended) {
+        recommended.push(t);
+      } else {
+        const tradeGroup = t.trade || '其他團隊';
+        if (!othersByTrade.has(tradeGroup)) {
+          othersByTrade.set(tradeGroup, []);
+        }
+        othersByTrade.get(tradeGroup)!.push(t);
+      }
+    });
+
+    return (
+      <>
+        {recommended.length > 0 && (
+          <optgroup label="★ 對應工種推薦團隊">
+            {recommended.map(t => (
+              <option key={t.id} value={t.id}>
+                ★ {t.name} ({t.trade})
+              </option>
+            ))}
+          </optgroup>
+        )}
+        {Array.from(othersByTrade.entries()).map(([tradeLabel, tradeTeams]) => (
+          <optgroup key={tradeLabel} label={tradeLabel}>
+            {tradeTeams.map(t => (
+              <option key={t.id} value={t.id}>
+                {t.name} ({t.trade})
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </>
+    );
   };
 
   // Print monthly team calendar using isolated hidden iframe (A4 Landscape)
@@ -1727,25 +2043,139 @@ export default function EngineeringTeamsDashboard({
             </div>
           )}
 
-          {/* --- VIEW 3: UNASSIGNED STEPS QUICK DISPATCH --- */}
+          {/* --- VIEW 3: UNASSIGNED STEPS CATEGORIZED & BATCH DISPATCH --- */}
           {subView === 'unassigned' && (
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                <div>
-                  <h3 className="text-sm font-black text-slate-900">
-                    {targetYear}年{targetMonth}月 尚未指派工程團隊之工序 ({unassignedMonthSteps.length})
-                  </h3>
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
+              {/* Top Header + Controls */}
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-sm sm:text-base font-black text-slate-900">
+                      {targetYear}年{targetMonth}月 尚未指派工程團隊之工序 ({unassignedMonthSteps.length})
+                    </h3>
+                    {unassignedStepGroups.length > 0 && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                        <Layers className="w-3 h-3" />
+                        共 {unassignedStepGroups.length} 個工序分類
+                      </span>
+                    )}
+                  </div>
                   <p className="text-xs text-slate-500">
-                    可直接於此列表為本月施工工序快速指派負責團隊，完成後自動同步至工程日曆及團隊工作月曆
+                    已按相同工序自動分類，可於各分類頂部直接選擇團隊「一次過指派」整組或已勾選單位，完成後自動同步至工程日曆及團隊月曆
                   </p>
                 </div>
-                {!canManageTeams && (
-                  <span className="inline-flex items-center gap-1 text-xs font-bold text-rose-600 bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200">
-                    <ShieldAlert className="w-3.5 h-3.5" />
-                    僅限檢視（無指派團隊權限）
-                  </span>
-                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {!canManageTeams && (
+                    <span className="inline-flex items-center gap-1 text-xs font-bold text-rose-600 bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200">
+                      <ShieldAlert className="w-3.5 h-3.5" />
+                      僅限檢視（無指派團隊權限）
+                    </span>
+                  )}
+
+                  {unassignedMonthSteps.length > 0 && (
+                    <>
+                      {/* Search input */}
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={unassignedSearchQuery}
+                          onChange={(e) => setUnassignedSearchQuery(e.target.value)}
+                          placeholder="搜尋單號、地址、工序..."
+                          className="pl-8 pr-7 py-1.5 text-xs font-medium border border-slate-200 rounded-lg bg-slate-50 focus:bg-white focus:outline-none focus:border-amber-500 w-44 sm:w-52"
+                        />
+                        {unassignedSearchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setUnassignedSearchQuery('')}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                            aria-label="清除搜尋"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Group mode switcher */}
+                      <div className="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUnassignedGroupMode('category');
+                            setUnassignedCategoryFilter('all');
+                          }}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                            unassignedGroupMode === 'category'
+                              ? 'bg-white text-slate-900 shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          按工種分類
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUnassignedGroupMode('exact');
+                            setUnassignedCategoryFilter('all');
+                          }}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                            unassignedGroupMode === 'exact'
+                              ? 'bg-white text-slate-900 shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          按工序名稱
+                        </button>
+                      </div>
+
+                      {/* Expand / Collapse all */}
+                      {unassignedStepGroups.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const allCollapsed = visibleUnassignedGroups.every(
+                              g => Boolean(collapsedUnassignedGroups[g.key])
+                            );
+                            if (allCollapsed) {
+                              setCollapsedUnassignedGroups({});
+                            } else {
+                              const next: Record<string, boolean> = {};
+                              visibleUnassignedGroups.forEach(g => {
+                                next[g.key] = true;
+                              });
+                              setCollapsedUnassignedGroups(next);
+                            }
+                          }}
+                          className="px-2.5 py-1.5 text-[11px] font-bold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200/80 border border-slate-200 rounded-lg transition-colors cursor-pointer"
+                        >
+                          {visibleUnassignedGroups.every(g => Boolean(collapsedUnassignedGroups[g.key]))
+                            ? '全部展開'
+                            : '全部收合'}
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
               </div>
+
+              {/* Batch assignment feedback banner */}
+              {batchAssignNotice && (
+                <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>{batchAssignNotice}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setBatchAssignNotice(null)}
+                    className="p-0.5 text-emerald-600 hover:text-emerald-900 rounded cursor-pointer"
+                    aria-label="關閉提示"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
 
               {unassignedMonthSteps.length === 0 ? (
                 <div className="py-10 text-center space-y-2">
@@ -1754,60 +2184,314 @@ export default function EngineeringTeamsDashboard({
                     {targetYear}年{targetMonth}月 所有施工工序皆已指派工程團隊！
                   </p>
                 </div>
-              ) : (
-                <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
-                  {unassignedMonthSteps.map(({ quote, step, monthDates }) => {
-                    const key = `${quote.id}-${step.stepIndex}`;
-                    const isSaving = assigningKey === key;
-
-                    return (
-                      <div
-                        key={key}
-                        className="p-3 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-slate-50/70"
-                      >
-                        <div className="space-y-0.5 min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-mono text-xs font-extrabold text-slate-900">
-                              {quote.internalNumber || quote.id}
-                            </span>
-                            <span className="text-xs font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-                              工序 #{step.stepIndex + 1}：{step.stepName}
-                            </span>
-                            <span className="text-[11px] font-mono text-slate-500">
-                              {step.startDate} ~ {step.endDate} (本月 {monthDates.length} 天)
-                            </span>
-                          </div>
-                          <p className="text-xs text-slate-600 flex items-center gap-1">
-                            <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                            <span className="truncate">{quote.address || quote.customerName}</span>
-                          </p>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <select
-                            disabled={!canManageTeams || !onUpdateQuotationSteps || isSaving}
-                            value=""
-                            onChange={(e) => {
-                              if (e.target.value) {
-                                handleQuickAssignStepTeam(quote, step.stepIndex, e.target.value);
-                              }
-                            }}
-                            className="px-3 py-1.5 text-xs font-bold border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:border-amber-500 disabled:bg-slate-100 disabled:text-slate-400"
-                          >
-                            <option value="">{isSaving ? '指派儲存中...' : '-- 選擇工程團隊指派 --'}</option>
-                            {teams
-                              .filter(t => t.isActive)
-                              .map(t => (
-                                <option key={t.id} value={t.id}>
-                                  {t.name} ({t.trade})
-                                </option>
-                              ))}
-                          </select>
-                        </div>
-                      </div>
-                    );
-                  })}
+              ) : unassignedStepGroups.length === 0 ? (
+                <div className="py-10 text-center space-y-2">
+                  <Search className="w-7 h-7 text-slate-300 mx-auto" />
+                  <p className="text-sm font-bold text-slate-600">
+                    找不到符合「{unassignedSearchQuery}」的未派工序
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setUnassignedSearchQuery('')}
+                    className="px-3 py-1.5 text-xs font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg cursor-pointer"
+                  >
+                    清除搜尋條件
+                  </button>
                 </div>
+              ) : (
+                <>
+                  {/* Category Quick-Filter Tabs */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setUnassignedCategoryFilter('all')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                        effectiveUnassignedFilter === 'all'
+                          ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span>全部工序</span>
+                      <span
+                        className={`px-1.5 py-0.2 rounded text-[10px] font-mono font-extrabold ${
+                          effectiveUnassignedFilter === 'all'
+                            ? 'bg-white/20 text-white'
+                            : 'bg-slate-200/80 text-slate-700'
+                        }`}
+                      >
+                        {unassignedStepGroups.reduce((sum, g) => sum + g.items.length, 0)}
+                      </span>
+                    </button>
+
+                    {unassignedStepGroups.map(group => {
+                      const isActive = effectiveUnassignedFilter === group.key;
+                      return (
+                        <button
+                          key={group.key}
+                          type="button"
+                          onClick={() =>
+                            setUnassignedCategoryFilter(isActive ? 'all' : group.key)
+                          }
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                            isActive
+                              ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: group.color }}
+                          />
+                          <span>{group.label}</span>
+                          <span
+                            className={`px-1.5 py-0.2 rounded text-[10px] font-mono font-extrabold ${
+                              isActive
+                                ? 'bg-white/20 text-white'
+                                : 'bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            {group.items.length}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Categorized Unassigned Groups */}
+                  <div className="space-y-3.5">
+                    {visibleUnassignedGroups.map(group => {
+                      const isCollapsed = Boolean(collapsedUnassignedGroups[group.key]);
+                      const groupSelectedMap = selectedUnassignedByGroup[group.key] || {};
+                      const checkedItems = group.items.filter(i => Boolean(groupSelectedMap[i.itemKey]));
+                      const checkedCount = checkedItems.length;
+                      const allChecked = checkedCount === group.items.length && group.items.length > 0;
+                      const targetBatchItems = checkedCount > 0 ? checkedItems : group.items;
+                      const selectedBatchTeamId = groupBatchTeamSelection[group.key] || '';
+                      const isGroupBatchSaving = batchAssigningGroupKey === group.key;
+
+                      return (
+                        <div
+                          key={group.key}
+                          className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-2xs"
+                        >
+                          {/* Category Group Header & Batch Dispatch Bar */}
+                          <div
+                            className="px-3.5 py-3 bg-slate-50/90 border-b border-slate-200 flex flex-col xl:flex-row xl:items-center justify-between gap-3"
+                            style={{ borderLeft: `4px solid ${group.color}` }}
+                          >
+                            <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCollapsedUnassignedGroups(prev => ({
+                                    ...prev,
+                                    [group.key]: !prev[group.key]
+                                  }))
+                                }
+                                className="p-1 rounded-lg hover:bg-slate-200/70 text-slate-600 transition-colors cursor-pointer shrink-0"
+                                title={isCollapsed ? '展開分類' : '收合分類'}
+                              >
+                                {isCollapsed ? (
+                                  <ChevronDown className="w-4 h-4" />
+                                ) : (
+                                  <ChevronUp className="w-4 h-4" />
+                                )}
+                              </button>
+
+                              <span
+                                className="px-2.5 py-1 rounded-lg text-xs font-black text-white shadow-2xs shrink-0"
+                                style={{ backgroundColor: group.color }}
+                              >
+                                {group.label}
+                              </span>
+
+                              <span className="text-xs font-extrabold text-slate-800">
+                                {group.items.length} 項工序
+                              </span>
+
+                              <span className="text-[11px] font-medium text-slate-500">
+                                · 涉及 {group.distinctUnitsCount} 個單位 · 本月共 {group.totalMonthDays} 個工作天
+                              </span>
+
+                              {canManageTeams && onUpdateQuotationSteps && group.items.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedUnassignedByGroup(prev => {
+                                      if (allChecked) {
+                                        const next = { ...prev };
+                                        delete next[group.key];
+                                        return next;
+                                      }
+                                      const map: Record<string, boolean> = {};
+                                      group.items.forEach(i => {
+                                        map[i.itemKey] = true;
+                                      });
+                                      return { ...prev, [group.key]: map };
+                                    });
+                                  }}
+                                  className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold text-slate-600 hover:text-slate-900 bg-white border border-slate-200 hover:border-slate-300 transition-colors cursor-pointer"
+                                >
+                                  {allChecked ? (
+                                    <CheckSquare className="w-3.5 h-3.5 text-amber-600" />
+                                  ) : (
+                                    <Square className="w-3.5 h-3.5 text-slate-400" />
+                                  )}
+                                  <span>
+                                    {allChecked
+                                      ? '取消全選'
+                                      : checkedCount > 0
+                                      ? `已選 ${checkedCount}/${group.items.length}`
+                                      : '全選勾選'}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+
+                            {/* One-click / Batch Dispatch Controls for this Category */}
+                            {canManageTeams && onUpdateQuotationSteps && (
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                <select
+                                  disabled={isGroupBatchSaving || activeTeams.length === 0}
+                                  value={selectedBatchTeamId}
+                                  onChange={(e) =>
+                                    setGroupBatchTeamSelection(prev => ({
+                                      ...prev,
+                                      [group.key]: e.target.value
+                                    }))
+                                  }
+                                  className="px-2.5 py-1.5 text-xs font-bold border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:border-amber-500 disabled:bg-slate-100 disabled:text-slate-400 min-w-[200px]"
+                                >
+                                  <option value="">
+                                    {activeTeams.length === 0
+                                      ? '尚未建立啟用中團隊'
+                                      : `-- 選擇團隊批次指派「${group.label}」 --`}
+                                  </option>
+                                  {renderGroupedTeamOptions(group.tradeKeywords)}
+                                </select>
+
+                                <button
+                                  type="button"
+                                  disabled={!selectedBatchTeamId || isGroupBatchSaving}
+                                  onClick={() =>
+                                    handleBatchAssignGroupSteps(
+                                      group.key,
+                                      group.label,
+                                      targetBatchItems,
+                                      selectedBatchTeamId
+                                    )
+                                  }
+                                  className="px-3 py-1.5 rounded-lg text-xs font-extrabold text-white bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 disabled:cursor-not-allowed transition-all cursor-pointer inline-flex items-center gap-1.5 shadow-2xs active:scale-95"
+                                >
+                                  {isGroupBatchSaving ? (
+                                    <>
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                      <span>批次派工中...</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Users className="w-3.5 h-3.5" />
+                                      <span>
+                                        {checkedCount > 0
+                                          ? `指派已勾選 (${checkedCount}項)`
+                                          : `一次過指派整組 (${group.items.length}項)`}
+                                      </span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Group Items List */}
+                          {!isCollapsed && (
+                            <div className="divide-y divide-slate-100">
+                              {group.items.map(({ quote, step, monthDates, itemKey }) => {
+                                const isSaving = assigningKey === itemKey || isGroupBatchSaving;
+                                const isChecked = Boolean(groupSelectedMap[itemKey]);
+
+                                return (
+                                  <div
+                                    key={itemKey}
+                                    className={`px-3.5 py-2.5 flex flex-col md:flex-row md:items-center justify-between gap-2.5 transition-colors ${
+                                      isChecked ? 'bg-amber-50/50' : 'hover:bg-slate-50/70'
+                                    }`}
+                                  >
+                                    <div className="flex items-start gap-2.5 min-w-0">
+                                      {canManageTeams && onUpdateQuotationSteps && (
+                                        <button
+                                          type="button"
+                                          disabled={isGroupBatchSaving}
+                                          onClick={() => {
+                                            setSelectedUnassignedByGroup(prev => {
+                                              const curr = { ...(prev[group.key] || {}) };
+                                              if (curr[itemKey]) {
+                                                delete curr[itemKey];
+                                              } else {
+                                                curr[itemKey] = true;
+                                              }
+                                              return { ...prev, [group.key]: curr };
+                                            });
+                                          }}
+                                          className="mt-0.5 text-slate-400 hover:text-amber-600 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                                          title={isChecked ? '取消勾選' : '勾選以批次指派'}
+                                        >
+                                          {isChecked ? (
+                                            <CheckSquare className="w-4 h-4 text-amber-600" />
+                                          ) : (
+                                            <Square className="w-4 h-4" />
+                                          )}
+                                        </button>
+                                      )}
+
+                                      <div className="space-y-0.5 min-w-0">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                          <span className="font-mono text-xs font-extrabold text-slate-900">
+                                            {quote.internalNumber || quote.id}
+                                          </span>
+                                          <span className="text-xs font-bold text-slate-800 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                                            工序 #{step.stepIndex + 1}：{step.stepName}
+                                          </span>
+                                          <span className="text-[11px] font-mono text-slate-500">
+                                            {step.startDate} ~ {step.endDate} (本月 {monthDates.length} 天)
+                                          </span>
+                                        </div>
+                                        <p className="text-xs text-slate-600 flex items-center gap-1">
+                                          <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                          <span className="truncate">
+                                            {quote.address || quote.customerName}
+                                          </span>
+                                        </p>
+                                      </div>
+                                    </div>
+
+                                    <div className="flex items-center gap-2 shrink-0 pl-6 md:pl-0">
+                                      <select
+                                        disabled={!canManageTeams || !onUpdateQuotationSteps || isSaving}
+                                        value=""
+                                        onChange={(e) => {
+                                          if (e.target.value) {
+                                            handleQuickAssignStepTeam(quote, step.stepIndex, e.target.value);
+                                          }
+                                        }}
+                                        className="px-2.5 py-1.5 text-xs font-bold border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:border-amber-500 disabled:bg-slate-100 disabled:text-slate-400"
+                                      >
+                                        <option value="">
+                                          {isSaving ? '指派儲存中...' : '-- 單獨指派團隊 --'}
+                                        </option>
+                                        {renderGroupedTeamOptions(group.tradeKeywords)}
+                                      </select>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
               )}
             </div>
           )}

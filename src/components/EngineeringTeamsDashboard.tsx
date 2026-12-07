@@ -988,7 +988,7 @@ export default function EngineeringTeamsDashboard({
             .cal-grid-table th, .cal-grid-table td {
               border: 1px solid #cbd5e1;
               vertical-align: top;
-              padding: 4px;
+              padding: 0;
             }
             .cal-grid-table th {
               background: #0f172a;
@@ -999,8 +999,38 @@ export default function EngineeringTeamsDashboard({
               font-size: 8.5pt;
             }
             .cal-grid-table td {
-              height: 74px;
+              height: 76px;
               font-size: 7.5pt;
+            }
+            .cal-day-header {
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              padding: 4px 5px 3px;
+            }
+            .cal-lanes-wrap {
+              padding-bottom: 4px;
+            }
+            .cal-lane-slot {
+              position: relative;
+              height: 32px;
+              margin-bottom: 3px;
+            }
+            .cal-span-bar {
+              position: absolute;
+              top: 0;
+              left: 2px;
+              height: 32px;
+              z-index: 10;
+              border: 1px solid #cbd5e1;
+              border-left-width: 3px;
+              border-radius: 4px;
+              background: #f8fafc;
+              padding: 2px 5px;
+              overflow: hidden;
+              display: flex;
+              flex-direction: column;
+              justify-content: center;
             }
             .summary-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 8pt; }
             .summary-table th, .summary-table td { border: 1px solid #cbd5e1; padding: 4px 6px; text-align: left; }
@@ -1685,104 +1715,250 @@ export default function EngineeringTeamsDashboard({
                       </tr>
                     </thead>
                     <tbody>
-                      {calendarWeeks.map((week, wIdx) => (
-                        <tr key={wIdx}>
-                          {week.map((cell, cIdx) => {
-                            if (!cell.day || !cell.offReason) {
+                      {calendarWeeks.map((week, wIdx) => {
+                        // Compute per-week horizontal lanes so each unit stays on the same row and consecutive days connect seamlessly
+                        const weekDayAssignments = week.map(cell =>
+                          cell.day && cell.dateStr
+                            ? selectedTeamStats?.dayAssignments[cell.dateStr] || []
+                            : []
+                        );
+
+                        type WeekSlot = {
+                          key: string;
+                          quoteId: string;
+                          unitNo: string;
+                          firstCol: number;
+                          lastCol: number;
+                          daysMap: Record<number, TeamDayAssignment>;
+                        };
+                        const slotMap = new Map<string, WeekSlot>();
+
+                        weekDayAssignments.forEach((dayList, cIdx) => {
+                          const quoteSeenCount: Record<string, number> = {};
+                          dayList.forEach(item => {
+                            const subIdx = quoteSeenCount[item.quote.id] || 0;
+                            quoteSeenCount[item.quote.id] = subIdx + 1;
+                            const slotKey = `${item.quote.id}::${subIdx}`;
+                            if (!slotMap.has(slotKey)) {
+                              slotMap.set(slotKey, {
+                                key: slotKey,
+                                quoteId: item.quote.id,
+                                unitNo: item.quote.internalNumber || item.quote.id,
+                                firstCol: cIdx,
+                                lastCol: cIdx,
+                                daysMap: {}
+                              });
+                            }
+                            const slot = slotMap.get(slotKey)!;
+                            if (cIdx < slot.firstCol) slot.firstCol = cIdx;
+                            if (cIdx > slot.lastCol) slot.lastCol = cIdx;
+                            slot.daysMap[cIdx] = item;
+                          });
+                        });
+
+                        const sortedSlots = Array.from(slotMap.values()).sort((a, b) => {
+                          if (a.firstCol !== b.firstCol) return a.firstCol - b.firstCol;
+                          const spanA = a.lastCol - a.firstCol;
+                          const spanB = b.lastCol - b.firstCol;
+                          if (spanA !== spanB) return spanB - spanA;
+                          return a.unitNo.localeCompare(b.unitNo);
+                        });
+
+                        // Greedy interval packing per week: non-overlapping units share a lane, same unit stays aligned on one row across the week
+                        const laneEndCols: number[] = [];
+                        const weekCellLanes: Array<Record<number, TeamDayAssignment>> = Array.from(
+                          { length: 7 },
+                          () => ({})
+                        );
+
+                        sortedSlots.forEach(slot => {
+                          let assignedLane = laneEndCols.findIndex(endCol => endCol < slot.firstCol);
+                          if (assignedLane === -1) {
+                            assignedLane = laneEndCols.length;
+                            laneEndCols.push(slot.lastCol);
+                          } else {
+                            laneEndCols[assignedLane] = slot.lastCol;
+                          }
+                          Object.entries(slot.daysMap).forEach(([colStr, item]) => {
+                            weekCellLanes[Number(colStr)][assignedLane] = item;
+                          });
+                        });
+
+                        const weekLaneCount = laneEndCols.length;
+
+                        return (
+                          <tr key={wIdx}>
+                            {week.map((cell, cIdx) => {
+                              if (!cell.day || !cell.offReason) {
+                                return (
+                                  <td
+                                    key={`empty-${wIdx}-${cIdx}`}
+                                    className="border border-slate-200 bg-slate-50/70 h-24 align-top p-0"
+                                  />
+                                );
+                              }
+
+                              const isHoliday =
+                                cell.offReason.type === 'public_holiday' || cell.offReason.type === 'cny_break';
+                              const isWeekend = cell.offReason.type === 'weekend';
+                              const assignments = weekDayAssignments[cIdx];
+                              const distinctSitesOnDay = new Set(assignments.map(a => a.quote.id)).size;
+
                               return (
                                 <td
-                                  key={`empty-${wIdx}-${cIdx}`}
-                                  className="border border-slate-200 bg-slate-50/70 h-24 align-top p-1.5"
-                                />
-                              );
-                            }
-
-                            const isHoliday =
-                              cell.offReason.type === 'public_holiday' || cell.offReason.type === 'cny_break';
-                            const isWeekend = cell.offReason.type === 'weekend';
-                            const assignments = selectedTeamStats?.dayAssignments[cell.dateStr] || [];
-                            const distinctSitesOnDay = new Set(assignments.map(a => a.quote.id)).size;
-
-                            return (
-                              <td
-                                key={cell.dateStr}
-                                className={`border border-slate-300 h-24 align-top p-1.5 transition-colors ${
-                                  cell.isToday
-                                    ? 'bg-amber-50/60'
-                                    : isHoliday
-                                    ? 'bg-rose-50/60'
-                                    : isWeekend
-                                    ? 'bg-slate-100/75'
-                                    : assignments.length > 0
-                                    ? 'bg-white'
-                                    : 'bg-white'
-                                }`}
-                              >
-                                <div className="flex items-center justify-between gap-1 mb-1">
-                                  <span
-                                    className={`text-xs font-mono tabular-nums font-extrabold leading-none ${
-                                      cell.isToday
-                                        ? 'bg-amber-600 text-white px-1.5 py-0.5 rounded'
-                                        : isHoliday || cell.weekday === 0
-                                        ? 'text-rose-600'
-                                        : isWeekend
-                                        ? 'text-slate-400'
-                                        : 'text-slate-800'
-                                    }`}
-                                  >
-                                    {cell.day}
-                                  </span>
-                                  {cell.offReason.label ? (
+                                  key={cell.dateStr}
+                                  className={`border border-slate-300 h-24 align-top p-0 transition-colors ${
+                                    cell.isToday
+                                      ? 'bg-amber-50/60'
+                                      : isHoliday
+                                      ? 'bg-rose-50/60'
+                                      : isWeekend
+                                      ? 'bg-slate-100/75'
+                                      : 'bg-white'
+                                  }`}
+                                >
+                                  <div className="cal-day-header flex items-center justify-between gap-1 px-1.5 pt-1.5 pb-1">
                                     <span
-                                      className={`text-[9px] font-bold truncate px-1 rounded ${
-                                        isHoliday
-                                          ? 'bg-rose-100 text-rose-700'
-                                          : 'text-slate-400'
+                                      className={`text-xs font-mono tabular-nums font-extrabold leading-none ${
+                                        cell.isToday
+                                          ? 'bg-amber-600 text-white px-1.5 py-0.5 rounded'
+                                          : isHoliday || cell.weekday === 0
+                                          ? 'text-rose-600'
+                                          : isWeekend
+                                          ? 'text-slate-400'
+                                          : 'text-slate-800'
                                       }`}
-                                      title={cell.offReason.label}
                                     >
-                                      {cell.offReason.shortTag || (isWeekend ? '休' : '')}
+                                      {cell.day}
                                     </span>
-                                  ) : distinctSitesOnDay > 1 ? (
-                                    <span className="text-[9px] font-extrabold bg-amber-100 text-amber-800 px-1 rounded border border-amber-300">
-                                      {distinctSitesOnDay}處
-                                    </span>
-                                  ) : null}
-                                </div>
-
-                                {/* Assigned Units & Steps for this day */}
-                                <div className="space-y-1">
-                                  {assignments.map(({ quote, step }, idx) => {
-                                    const unitNo = quote.internalNumber || quote.id;
-                                    return (
-                                      <div
-                                        key={`${quote.id}-${step.stepIndex}-${idx}`}
-                                        className="rounded border-l-3 px-1.5 py-1 text-[10px] leading-tight bg-slate-50 border border-slate-200"
-                                        style={{ borderLeftColor: effectiveSelectedTeam.color }}
+                                    {cell.offReason.label ? (
+                                      <span
+                                        className={`text-[9px] font-bold truncate px-1 rounded ${
+                                          isHoliday
+                                            ? 'bg-rose-100 text-rose-700'
+                                            : 'text-slate-400'
+                                        }`}
+                                        title={cell.offReason.label}
                                       >
-                                        <div className="font-extrabold text-slate-900 truncate">
-                                          {quote.address || quote.customerName || unitNo}
-                                        </div>
-                                        <div className="flex items-center justify-between gap-1 mt-0.5 text-[9.5px]">
-                                          <span
-                                            className="font-bold truncate"
-                                            style={{ color: effectiveSelectedTeam.color }}
+                                        {cell.offReason.shortTag || (isWeekend ? '休' : '')}
+                                      </span>
+                                    ) : distinctSitesOnDay > 1 ? (
+                                      <span className="text-[9px] font-extrabold bg-amber-100 text-amber-800 px-1 rounded border border-amber-300">
+                                        {distinctSitesOnDay}處
+                                      </span>
+                                    ) : null}
+                                  </div>
+
+                                  {/* Aligned Horizontal Lanes: consecutive days of the same unit connect into one bar */}
+                                  {weekLaneCount > 0 && (
+                                    <div className="cal-lanes-wrap pb-1.5 space-y-1">
+                                      {Array.from({ length: weekLaneCount }).map((_, laneIdx) => {
+                                        const item = weekCellLanes[cIdx][laneIdx];
+                                        if (!item) {
+                                          return <div key={`empty-lane-${laneIdx}`} className="cal-lane-slot h-[34px]" />;
+                                        }
+
+                                        const { quote, step } = item;
+                                        const prevItem = cIdx > 0 ? weekCellLanes[cIdx - 1][laneIdx] : undefined;
+                                        const isSameAsPrev = Boolean(
+                                          prevItem &&
+                                            prevItem.quote.id === quote.id &&
+                                            prevItem.step.stepIndex === step.stepIndex
+                                        );
+
+                                        if (isSameAsPrev) {
+                                          // Continuation cell: reserve vertical lane height while the start-day bar spans across
+                                          return <div key={`cont-lane-${laneIdx}`} className="cal-lane-slot h-[34px]" />;
+                                        }
+
+                                        let spanLen = 1;
+                                        for (let k = cIdx + 1; k < 7; k++) {
+                                          const nextItem = weekCellLanes[k][laneIdx];
+                                          if (
+                                            nextItem &&
+                                            nextItem.quote.id === quote.id &&
+                                            nextItem.step.stepIndex === step.stepIndex
+                                          ) {
+                                            spanLen++;
+                                          } else {
+                                            break;
+                                          }
+                                        }
+
+                                        const unitNo = quote.internalNumber || quote.id;
+                                        const siteTitle = quote.address || quote.customerName || unitNo;
+                                        const continuesFromPrevUnit = Boolean(
+                                          prevItem && prevItem.quote.id === quote.id
+                                        );
+                                        const endColItem =
+                                          cIdx + spanLen < 7 ? weekCellLanes[cIdx + spanLen][laneIdx] : undefined;
+                                        const continuesToNextUnit = Boolean(
+                                          endColItem && endColItem.quote.id === quote.id
+                                        );
+
+                                        const roundingClass =
+                                          continuesFromPrevUnit && continuesToNextUnit
+                                            ? 'rounded-none'
+                                            : continuesFromPrevUnit
+                                            ? 'rounded-r-[5px] rounded-l-none'
+                                            : continuesToNextUnit
+                                            ? 'rounded-l-[5px] rounded-r-none'
+                                            : 'rounded-[5px]';
+
+                                        const barWidthCalc =
+                                          spanLen === 1
+                                            ? 'calc(100% - 4px)'
+                                            : `calc(${spanLen * 100}% + ${spanLen - 5}px)`;
+
+                                        return (
+                                          <div
+                                            key={`bar-lane-${laneIdx}-${quote.id}-${step.stepIndex}`}
+                                            className="cal-lane-slot relative h-[34px]"
                                           >
-                                            {step.stepName}
-                                          </span>
-                                          <span className="font-mono text-slate-400 shrink-0">
-                                            {unitNo}
-                                          </span>
-                                        </div>
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              </td>
-                            );
-                          })}
-                        </tr>
-                      ))}
+                                            <div
+                                              className={`cal-span-bar absolute top-0 left-[2px] h-[34px] z-10 px-1.5 py-0.5 text-[10px] leading-tight bg-slate-50 border border-slate-300 border-l-[3.5px] overflow-hidden flex flex-col justify-center shadow-2xs ${roundingClass}`}
+                                              style={{
+                                                width: barWidthCalc,
+                                                borderLeftColor: effectiveSelectedTeam.color
+                                              }}
+                                              title={`${unitNo} | ${siteTitle} | ${step.stepName} (${step.startDate} ~ ${step.endDate})`}
+                                            >
+                                              <div className="flex items-center justify-between gap-1.5 min-w-0">
+                                                <span className="font-extrabold text-slate-900 truncate">
+                                                  {siteTitle}
+                                                </span>
+                                                {spanLen >= 2 && (
+                                                  <span className="font-mono text-[9.5px] text-slate-500 shrink-0">
+                                                    {unitNo}
+                                                  </span>
+                                                )}
+                                              </div>
+                                              <div className="flex items-center justify-between gap-1 mt-0.5 text-[9.5px] min-w-0">
+                                                <span
+                                                  className="font-bold truncate"
+                                                  style={{ color: effectiveSelectedTeam.color }}
+                                                >
+                                                  {step.stepName}
+                                                  {spanLen >= 2 ? ` (${spanLen}天)` : ''}
+                                                </span>
+                                                {spanLen === 1 && (
+                                                  <span className="font-mono text-[9px] text-slate-400 shrink-0">
+                                                    {unitNo}
+                                                  </span>
+                                                )}
+                                              </div>
+                                            </div>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
 
@@ -1813,7 +1989,7 @@ export default function EngineeringTeamsDashboard({
                             <th className="border border-slate-300 px-2.5 py-1.5 w-40">負責工程項目 / 工序</th>
                             <th className="border border-slate-300 px-2.5 py-1.5 w-44">本月施工日期</th>
                             <th className="border border-slate-300 px-2.5 py-1.5 w-20 text-center">本月天數</th>
-                            <th className="border border-slate-300 px-2.5 py-1.5 w-28">跟進同事</th>
+                            <th className="border border-slate-300 px-2.5 py-1.5 w-28">設計師</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1838,7 +2014,7 @@ export default function EngineeringTeamsDashboard({
                                 {monthDates.length} 天
                               </td>
                               <td className="border border-slate-300 px-2.5 py-1.5 text-slate-600">
-                                {quote.assignedTo || quote.designer || '-'}
+                                {quote.designer || '-'}
                               </td>
                             </tr>
                           ))}

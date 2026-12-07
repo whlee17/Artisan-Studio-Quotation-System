@@ -4555,6 +4555,11 @@ export default function CalendarDashboard({
                       const rowLaneCount = visibleMonthSteps.length > 0
                         ? Math.max(...visibleMonthSteps.map(s => s.laneIndex)) + 1
                         : 1;
+                      const unassignedSteps = steps.filter(
+                        s => resolveStepAssignedTeams(s, teamsById).length === 0
+                      );
+                      const hasUnassignedSteps = unassignedSteps.length > 0;
+                      const unassignedStepNames = unassignedSteps.map(s => s.stepName);
 
                       return (
                         <tr
@@ -4568,9 +4573,15 @@ export default function CalendarDashboard({
                           {/* First Sticky Column: Order Number & Site Address */}
                           <td
                             onClick={() => setEngDetailProject(proj)}
-                            title={`${displayOrderNo} | ${quote.customerName} | 工程進度 ${doneStepsCount}/${totalStepsCount} (${progressPercent}%) | ${quote.address}`}
+                            title={`${displayOrderNo} | ${quote.customerName} | 工程進度 ${doneStepsCount}/${totalStepsCount} (${progressPercent}%) | ${quote.address}${
+                              hasUnassignedSteps
+                                ? ` | ⚠ 尚有 ${unassignedSteps.length} 項步驟未指派工種：${unassignedStepNames.join('、')}`
+                                : ''
+                            }`}
                             className={`sticky left-0 z-20 border-r border-slate-200 px-2.5 py-2 align-middle cursor-pointer transition-colors ${
-                              isActiveToday
+                              hasUnassignedSteps
+                                ? 'bg-rose-50/95 group-hover:bg-rose-100/85 shadow-[inset_4px_0_0_0_#e11d48]'
+                                : isActiveToday
                                 ? 'bg-amber-50/95 group-hover:bg-amber-100/70'
                                 : 'bg-white group-hover:bg-slate-50'
                             }`}
@@ -4616,6 +4627,22 @@ export default function CalendarDashboard({
                                   {quote.address || quote.customerName || '未填寫地址'}
                                 </span>
                               </div>
+
+                              {hasUnassignedSteps && (
+                                <div
+                                  className="pt-1 flex items-center gap-1.5 min-w-0"
+                                  title={`尚未指派工種／團隊之步驟（共 ${unassignedSteps.length} 項）：${unassignedStepNames.join('、')}`}
+                                >
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-black leading-none shrink-0 shadow-2xs">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-pulse shrink-0" />
+                                    <AlertCircle className="w-2.5 h-2.5 shrink-0" />
+                                    <span>未派工種 {unassignedSteps.length}項</span>
+                                  </span>
+                                  <span className="text-[9.5px] font-bold text-rose-700 truncate">
+                                    {unassignedStepNames.join('、')}
+                                  </span>
+                                </div>
+                              )}
                             </div>
                           </td>
 
@@ -5705,10 +5732,10 @@ export default function CalendarDashboard({
                         {activeDetailProj.quote.phone}
                       </span>
                     )}
-                    {(activeDetailProj.quote.assignedTo || activeDetailProj.quote.designer) && (
+                    {activeDetailProj.quote.designer && (
                       <span className="inline-flex items-center gap-1">
                         <User className="w-3 h-3 text-slate-400" />
-                        負責人：{activeDetailProj.quote.assignedTo || activeDetailProj.quote.designer}
+                        設計師：{activeDetailProj.quote.designer}
                       </span>
                     )}
                   </div>

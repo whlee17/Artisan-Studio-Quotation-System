@@ -289,6 +289,7 @@ interface CalendarDashboardProps {
   engineeringTeams?: EngineeringTeam[];
   canManageEngineeringTeams?: boolean;
   canViewEngineeringTeamsTab?: boolean;
+  canViewAllEngineering?: boolean;
   onUpdateQuotationSteps?: (quoteId: string, steps: ScheduleStep[]) => Promise<void>;
   onOpenEngineeringTeamsTab?: () => void;
   requestedSubTab?: { tab: 'general' | 'shifts' | 'engineering'; nonce: number } | null;
@@ -311,6 +312,7 @@ export default function CalendarDashboard({
   engineeringTeams = [],
   canManageEngineeringTeams,
   canViewEngineeringTeamsTab = false,
+  canViewAllEngineering = true,
   onUpdateQuotationSteps,
   onOpenEngineeringTeamsTab,
   requestedSubTab
@@ -4214,6 +4216,15 @@ export default function CalendarDashboard({
               <h3 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-1.5 whitespace-nowrap">
                 <Hammer className="w-4 h-4 text-amber-600 shrink-0" />
                 <span>工程進度橫向月曆</span>
+                {!canViewAllEngineering && (
+                  <span
+                    className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold"
+                    title="根據權限設定，目前僅顯示與您相關（跟進同事／負責設計師）之工程日曆"
+                  >
+                    <Lock className="w-3 h-3 text-amber-600 shrink-0" />
+                    <span>僅限個人相關項目</span>
+                  </span>
+                )}
               </h3>
               <div className="flex items-center gap-2 text-xs text-slate-500 font-medium tabular-nums">
                 <span>本月工地 <strong className="text-slate-800">{engSummaryStats.monthProjectsCount}</strong> 處</span>

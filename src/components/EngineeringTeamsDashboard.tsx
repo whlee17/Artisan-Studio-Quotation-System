@@ -5,7 +5,7 @@ import {
   Copy, Check, Phone, User, MapPin, Hammer, Search, AlertTriangle,
   ChevronLeft, ChevronRight, Building2, FileCode, CheckCircle2, X,
   SlidersHorizontal, ArrowRight, Sparkles, ShieldAlert, FolderOpen, Tags,
-  ArrowUp, ArrowDown, ChevronDown, ChevronUp, Layers, CheckSquare, Square, Loader2
+  ArrowUp, ArrowDown, ChevronDown, ChevronUp, Layers, CheckSquare, Square, Loader2, Lock
 } from 'lucide-react';
 import { EngineeringTeam, EngineeringTeamList, Quotation, QuoteSettings, ScheduleStep, UserAccount } from '../types';
 import { getPublicHolidaysMap } from '../lib/holidayManagement';
@@ -163,6 +163,7 @@ interface EngineeringTeamsDashboardProps {
   quotations: Quotation[];
   settings?: QuoteSettings;
   canManageTeams: boolean;
+  canViewAllEngineering?: boolean;
   onSaveTeam: (team: EngineeringTeam) => Promise<void>;
   onDeleteTeam: (id: string) => Promise<void>;
   onUpdateQuotationSteps?: (quoteId: string, steps: ScheduleStep[]) => Promise<void>;
@@ -198,6 +199,7 @@ export default function EngineeringTeamsDashboard({
   quotations,
   settings,
   canManageTeams,
+  canViewAllEngineering = true,
   onSaveTeam,
   onDeleteTeam,
   onUpdateQuotationSteps,
@@ -1203,10 +1205,19 @@ export default function EngineeringTeamsDashboard({
               <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
                 <Users className="w-5 h-5" />
               </div>
-              <div>
+              <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-base sm:text-lg font-black text-slate-900">
                   工程團隊管理 & 每月派工月曆
                 </h2>
+                {!canViewAllEngineering && (
+                  <span
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold"
+                    title="根據權限設定，目前僅計算與顯示與您相關（跟進同事／負責設計師）之工程單位"
+                  >
+                    <Lock className="w-3 h-3 text-amber-600 shrink-0" />
+                    <span>僅限個人相關單位</span>
+                  </span>
+                )}
               </div>
             </div>
           </div>

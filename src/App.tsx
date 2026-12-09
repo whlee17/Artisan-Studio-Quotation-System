@@ -2705,6 +2705,20 @@ const APP_CHANGELOG = [
     details: [
       '團隊工作月曆同單位連續施工日連成一列 (Continuous Unit Row Bars in Team Calendar)：於工程團隊每月工作月曆網格新增每週水平軌道對齊機制，將同一單位連續施工日自動合併連接為一條橫跨多日的連續色條（含同步支援列印與 PNG 匯出），避免同一單位在各日格內重複顯示且上下跳行。'
     ]
+  },
+  {
+    version: '3.2.92',
+    date: '2026-12-07',
+    details: [
+      '新增「顯示所有工程日曆及報價單」權限管理 (All Quotations & Engineering Calendar Access Permission)：於「權限及頁面管理」新增功能權限項目；擁有權限者（及管理員預設）可檢視全公司所有報價單、收款進度、營運數據與工程日曆，未獲授權之帳號僅顯示與自己相關（跟進同事或負責設計師）之報價單及對應工程日曆排期。'
+    ]
+  },
+  {
+    version: '3.2.93',
+    date: '2026-12-07',
+    details: [
+      '優化伺服器啟動流程 (Fast Non-Blocking Server Startup)：將每日自動備份與定時推播排程延後至 HTTP 伺服器成功綁定 Port 3000 後再啟動，避免開機時與 Vite 開發伺服器搶佔資源導致啟動逾時。'
+    ]
   }
 ];
 
@@ -3657,6 +3671,7 @@ export const PERMISSION_FEAT_ITEMS = [
   { key: 'feat_edit_library', label: '編輯標準項目細項庫', desc: '新增與修改施工細項標準單價與工料說明' },
   { key: 'feat_edit_templates', label: '專案工程範本管理', desc: '建立自訂標準工程範本與快速套用清單' },
   { key: 'feat_manage_holidays', label: '🏖️ 員工假期與配額管理權', desc: '進入設定分頁之「假期管理」，管理全體人員大假、例假、補假與病假證明' },
+  { key: 'feat_view_all_quotes_and_engineering', label: '📋 顯示所有工程日曆及報價單', desc: '開啟後可檢視全公司所有報價合約與工程日曆排期；若關閉，僅顯示與該用戶有關（跟進同事或負責設計師）之報價單及工程日曆' },
 ];
 
 export const PERMISSION_PRESET_CONFIGS = [
@@ -3667,17 +3682,17 @@ export const PERMISSION_PRESET_CONFIGS = [
     badge: 'bg-emerald-100 text-emerald-800 border-emerald-300',
     perms: {
       page_dashboard: true, page_calendar: true, page_engineering_teams: true, page_contracts: true, page_payments: true, page_d_orders: true, page_tools: true, page_settings: true,
-      feat_create_contracts: true, feat_delete_contracts: true, feat_confirm_payments: true, feat_manage_calendar_events: true, feat_manage_engineering_teams: true, feat_view_duty_staff: true, feat_calendar_push_all_members: true, feat_manage_d_orders: true, feat_database_view: true, feat_database_admin: true, feat_edit_library: true, feat_edit_templates: true, feat_manage_holidays: true
+      feat_create_contracts: true, feat_delete_contracts: true, feat_confirm_payments: true, feat_manage_calendar_events: true, feat_manage_engineering_teams: true, feat_view_duty_staff: true, feat_calendar_push_all_members: true, feat_manage_d_orders: true, feat_database_view: true, feat_database_admin: true, feat_edit_library: true, feat_edit_templates: true, feat_manage_holidays: true, feat_view_all_quotes_and_engineering: true
     }
   },
   {
     id: 'sales',
     name: '💼 業務 / 設計師 (報價合約)',
-    description: '開放報價合約、A單收款進度、行事曆、D單與工程庫瀏覽',
+    description: '開放報價合約、A單收款進度、行事曆、D單與工程庫瀏覽（預設僅顯示個人相關工程及報價）',
     badge: 'bg-blue-100 text-blue-800 border-blue-300',
     perms: {
       page_dashboard: true, page_calendar: true, page_engineering_teams: true, page_contracts: true, page_payments: true, page_d_orders: true, page_tools: true, page_settings: false,
-      feat_create_contracts: true, feat_delete_contracts: false, feat_confirm_payments: false, feat_manage_calendar_events: true, feat_manage_engineering_teams: false, feat_view_duty_staff: true, feat_calendar_push_all_members: false, feat_manage_d_orders: true, feat_database_view: true, feat_database_admin: false, feat_edit_library: false, feat_edit_templates: false
+      feat_create_contracts: true, feat_delete_contracts: false, feat_confirm_payments: false, feat_manage_calendar_events: true, feat_manage_engineering_teams: false, feat_view_duty_staff: true, feat_calendar_push_all_members: false, feat_manage_d_orders: true, feat_database_view: true, feat_database_admin: false, feat_edit_library: false, feat_edit_templates: false, feat_view_all_quotes_and_engineering: false
     }
   },
   {
@@ -3687,7 +3702,7 @@ export const PERMISSION_PRESET_CONFIGS = [
     badge: 'bg-amber-100 text-amber-800 border-amber-300',
     perms: {
       page_dashboard: false, page_calendar: true, page_engineering_teams: true, page_contracts: true, page_payments: false, page_d_orders: true, page_tools: true, page_settings: false,
-      feat_create_contracts: false, feat_delete_contracts: false, feat_confirm_payments: false, feat_manage_calendar_events: true, feat_manage_engineering_teams: true, feat_view_duty_staff: true, feat_calendar_push_all_members: false, feat_manage_d_orders: true, feat_database_view: true, feat_database_admin: false, feat_edit_library: false, feat_edit_templates: true
+      feat_create_contracts: false, feat_delete_contracts: false, feat_confirm_payments: false, feat_manage_calendar_events: true, feat_manage_engineering_teams: true, feat_view_duty_staff: true, feat_calendar_push_all_members: false, feat_manage_d_orders: true, feat_database_view: true, feat_database_admin: false, feat_edit_library: false, feat_edit_templates: true, feat_view_all_quotes_and_engineering: true
     }
   },
   {
@@ -3697,17 +3712,17 @@ export const PERMISSION_PRESET_CONFIGS = [
     badge: 'bg-purple-100 text-purple-800 border-purple-300',
     perms: {
       page_dashboard: true, page_calendar: true, page_engineering_teams: false, page_contracts: true, page_payments: true, page_d_orders: false, page_tools: true, page_settings: false,
-      feat_create_contracts: false, feat_delete_contracts: false, feat_confirm_payments: true, feat_manage_calendar_events: false, feat_manage_engineering_teams: false, feat_view_duty_staff: true, feat_calendar_push_all_members: false, feat_manage_d_orders: false, feat_database_view: true, feat_database_admin: false, feat_edit_library: false, feat_edit_templates: false
+      feat_create_contracts: false, feat_delete_contracts: false, feat_confirm_payments: true, feat_manage_calendar_events: false, feat_manage_engineering_teams: false, feat_view_duty_staff: true, feat_calendar_push_all_members: false, feat_manage_d_orders: false, feat_database_view: true, feat_database_admin: false, feat_edit_library: false, feat_edit_templates: false, feat_view_all_quotes_and_engineering: true
     }
   },
   {
     id: 'readonly',
     name: '👁️ 基礎檢視 / 實習生 (唯讀瀏覽)',
-    description: '僅開放行事曆與D單基本進度瀏覽',
+    description: '僅開放行事曆與D單基本進度瀏覽（僅限個人相關項目）',
     badge: 'bg-slate-100 text-slate-700 border-slate-300',
     perms: {
       page_dashboard: false, page_calendar: true, page_engineering_teams: true, page_contracts: false, page_payments: false, page_d_orders: true, page_tools: true, page_settings: false,
-      feat_create_contracts: false, feat_delete_contracts: false, feat_confirm_payments: false, feat_manage_calendar_events: false, feat_manage_engineering_teams: false, feat_view_duty_staff: true, feat_calendar_push_all_members: false, feat_manage_d_orders: false, feat_database_view: true, feat_database_admin: false, feat_edit_library: false, feat_edit_templates: false
+      feat_create_contracts: false, feat_delete_contracts: false, feat_confirm_payments: false, feat_manage_calendar_events: false, feat_manage_engineering_teams: false, feat_view_duty_staff: true, feat_calendar_push_all_members: false, feat_manage_d_orders: false, feat_database_view: true, feat_database_admin: false, feat_edit_library: false, feat_edit_templates: false, feat_view_all_quotes_and_engineering: false
     }
   },
   {
@@ -3717,7 +3732,7 @@ export const PERMISSION_PRESET_CONFIGS = [
     badge: 'bg-rose-100 text-rose-800 border-rose-300',
     perms: {
       page_dashboard: false, page_calendar: false, page_engineering_teams: false, page_contracts: false, page_payments: false, page_d_orders: false, page_tools: false, page_settings: false,
-      feat_create_contracts: false, feat_delete_contracts: false, feat_confirm_payments: false, feat_manage_calendar_events: false, feat_manage_engineering_teams: false, feat_view_duty_staff: false, feat_calendar_push_all_members: false, feat_manage_d_orders: false, feat_database_view: false, feat_database_admin: false, feat_edit_library: false, feat_edit_templates: false
+      feat_create_contracts: false, feat_delete_contracts: false, feat_confirm_payments: false, feat_manage_calendar_events: false, feat_manage_engineering_teams: false, feat_view_duty_staff: false, feat_calendar_push_all_members: false, feat_manage_d_orders: false, feat_database_view: false, feat_database_admin: false, feat_edit_library: false, feat_edit_templates: false, feat_view_all_quotes_and_engineering: false
     }
   }
 ];
@@ -3763,9 +3778,22 @@ const hasPermission = (user: UserAccount | null | undefined, permissionKey: stri
     'feat_manage_d_orders': true,
     'feat_database_view': true,
     'feat_database_admin': user.role === 'admin',
+    'feat_view_all_quotes_and_engineering': user.role === 'admin',
   };
   
   return !!defaults[permissionKey];
+};
+
+const isQuotationRelatedToUser = (quote: Quotation, user: UserAccount | null | undefined): boolean => {
+  if (!quote || !user) return false;
+  const userIdentifiers = new Set<string>();
+  if (user.username && user.username.trim()) userIdentifiers.add(user.username.trim().toLowerCase());
+  if (user.displayName && user.displayName.trim()) userIdentifiers.add(user.displayName.trim().toLowerCase());
+  if (userIdentifiers.size === 0) return false;
+
+  const assigned = (quote.assignedTo || '').trim().toLowerCase();
+  const designer = (quote.designer || '').trim().toLowerCase();
+  return (assigned !== '' && userIdentifiers.has(assigned)) || (designer !== '' && userIdentifiers.has(designer));
 };
 
 export const migrateQuotation = (q: Quotation): Quotation => {
@@ -6398,12 +6426,21 @@ export default function App() {
     return false;
   };
 
+  const canViewAllQuotesAndEngineering = hasPermission(currentUser, 'feat_view_all_quotes_and_engineering');
+
+  // Quotations accessible to current user based on 'feat_view_all_quotes_and_engineering'
+  const accessibleQuotations = useMemo(() => {
+    if (!currentUser) return [];
+    if (canViewAllQuotesAndEngineering) return quotations;
+    return quotations.filter(q => q && q.id && isQuotationRelatedToUser(q, currentUser));
+  }, [quotations, currentUser, canViewAllQuotesAndEngineering]);
+
   // Category counts for quotation directory tabs
-  const activeQuotesCount = useMemo(() => quotations.filter(q => q && q.id && !q.isArchived && q.status !== 'completed' && q.status !== 'cancelled').length, [quotations]);
-  const completedQuotesCount = useMemo(() => quotations.filter(q => q && q.id && !q.isArchived && q.status === 'completed').length, [quotations]);
-  const cancelledQuotesCount = useMemo(() => quotations.filter(q => q && q.id && !q.isArchived && q.status === 'cancelled').length, [quotations]);
-  const archivedQuotesCount = useMemo(() => quotations.filter(q => q && q.id && Boolean(q.isArchived)).length, [quotations]);
-  const expiredQuotesList = useMemo(() => quotations.filter(q => q && q.id && isQuoteExpired(q)), [quotations]);
+  const activeQuotesCount = useMemo(() => accessibleQuotations.filter(q => q && q.id && !q.isArchived && q.status !== 'completed' && q.status !== 'cancelled').length, [accessibleQuotations]);
+  const completedQuotesCount = useMemo(() => accessibleQuotations.filter(q => q && q.id && !q.isArchived && q.status === 'completed').length, [accessibleQuotations]);
+  const cancelledQuotesCount = useMemo(() => accessibleQuotations.filter(q => q && q.id && !q.isArchived && q.status === 'cancelled').length, [accessibleQuotations]);
+  const archivedQuotesCount = useMemo(() => accessibleQuotations.filter(q => q && q.id && Boolean(q.isArchived)).length, [accessibleQuotations]);
+  const expiredQuotesList = useMemo(() => accessibleQuotations.filter(q => q && q.id && isQuoteExpired(q)), [accessibleQuotations]);
 
   // Distinct designers available across accounts and quotations
   const availableDesigners = useMemo(() => {
@@ -6413,13 +6450,13 @@ export default function App() {
         set.add(a.displayName.trim());
       }
     });
-    quotations.forEach(q => {
+    accessibleQuotations.forEach(q => {
       if (q && q.designer && q.designer.trim()) {
         set.add(q.designer.trim());
       }
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'zh-HK'));
-  }, [accountsList, quotations]);
+  }, [accountsList, accessibleQuotations]);
 
   const activeFiltersCount = useMemo(() => {
     let count = 0;
@@ -6440,7 +6477,7 @@ export default function App() {
 
   // --- SEARCH AND FILTER LOGIC ---
   const filteredQuotations = useMemo(() => {
-    const filtered = quotations.filter(quote => {
+    const filtered = accessibleQuotations.filter(quote => {
       if (!quote || !quote.id) return false;
       
       // Filter by category tab first (active / completed / cancelled / archived)
@@ -6513,7 +6550,7 @@ export default function App() {
     }
 
     return filtered;
-  }, [quotations, searchQuery, statusFilter, contractCategoryTab, internalNumberFilter, assignedToFilter, designerFilter, internalNumberSort, accountsList]);
+  }, [accessibleQuotations, searchQuery, statusFilter, contractCategoryTab, internalNumberFilter, assignedToFilter, designerFilter, internalNumberSort, accountsList]);
 
   // --- GROUPING BY INTERNAL NUMBER INTO FOLDERS ---
   const toggleFolder = (internalNumber: string) => {
@@ -6956,6 +6993,10 @@ export default function App() {
 
   // Opens a quotation for editing with lock checking & conflict prevention
   const handleOpenQuotation = async (quote: Quotation, forceUnlock: boolean = false, readOnly: boolean = false) => {
+    if (!canViewAllQuotesAndEngineering && !isQuotationRelatedToUser(quote, currentUser)) {
+      showToast('您沒有檢視其他用戶報價單的權限', 'error');
+      return;
+    }
     // If the system is currently in offline mode, enforce read-only
     const effectiveReadOnly = readOnly || isOfflineMode;
 
@@ -7787,10 +7828,10 @@ export default function App() {
   };
 
   const paymentContracts = useMemo(() => {
-    const list = quotations.filter(q => ['signed', 'constructing', 'finished', 'completed'].includes(q.status));
+    const list = accessibleQuotations.filter(q => ['signed', 'constructing', 'finished', 'completed'].includes(q.status));
     // Stable sort by ID descending (newest first) safely
     return list.sort((a, b) => (b.id || '').localeCompare(a.id || ''));
-  }, [quotations]);
+  }, [accessibleQuotations]);
 
   const filteredPaymentContracts = useMemo(() => {
     return paymentContracts.filter(q => {
@@ -13444,6 +13485,13 @@ ${stagesText}${voText}
                 </div>
               </div>
 
+              {!canViewAllQuotesAndEngineering && (
+                <div className="px-3.5 sm:px-4 py-2 bg-amber-50/90 border-t border-amber-200/80 flex items-center gap-2 text-xs font-bold text-amber-900">
+                  <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <span>權限範圍：目前僅顯示與您相關（跟進同事或負責設計師）之報價單</span>
+                </div>
+              )}
+
               {/* Structured Filters Panel */}
               {isFilterPanelOpen && (
                 <div className="px-3.5 pb-3.5 sm:px-4 sm:pb-4 pt-1 border-t border-gray-100 bg-slate-50/50">
@@ -16811,7 +16859,7 @@ ${stagesText}${voText}
             /* --- CALENDAR AND ENGINEERING SCHEDULE DASHBOARD --- */
             <CalendarDashboard
               currentUser={currentUser}
-              quotations={quotations}
+              quotations={accessibleQuotations}
               calendarEvents={calendarEvents}
               onSaveEvent={handleSaveCalendarEvent}
               onSaveMultipleEvents={handleSaveMultipleCalendarEvents}
@@ -16826,6 +16874,7 @@ ${stagesText}${voText}
               engineeringTeams={engineeringTeams}
               canManageEngineeringTeams={hasPermission(currentUser, 'feat_manage_engineering_teams')}
               canViewEngineeringTeamsTab={hasPermission(currentUser, 'page_engineering_teams')}
+              canViewAllEngineering={canViewAllQuotesAndEngineering}
               onUpdateQuotationSteps={handleUpdateQuotationScheduleSteps}
               onOpenEngineeringTeamsTab={() => setActiveMainTab('engineering_teams')}
               requestedSubTab={calendarRequestedSubTab}
@@ -16835,9 +16884,10 @@ ${stagesText}${voText}
             <EngineeringTeamsDashboard
               currentUser={currentUser}
               teams={engineeringTeams}
-              quotations={quotations}
+              quotations={accessibleQuotations}
               settings={settings}
               canManageTeams={hasPermission(currentUser, 'feat_manage_engineering_teams')}
+              canViewAllEngineering={canViewAllQuotesAndEngineering}
               onSaveTeam={handleSaveEngineeringTeam}
               onDeleteTeam={handleDeleteEngineeringTeam}
               onUpdateQuotationSteps={handleUpdateQuotationScheduleSteps}
@@ -17357,7 +17407,7 @@ ${stagesText}${voText}
           ) : activeMainTab === 'dashboard' ? (
             /* --- INTEGRATED ANALYTICS & REVENUE DASHBOARD --- */
             <AnalyticsDashboard
-              quotations={quotations}
+              quotations={accessibleQuotations}
               dOrders={dOrders}
               accountsList={accountsList}
               getQuoteFinancials={getQuoteFinancials}
@@ -17373,7 +17423,7 @@ ${stagesText}${voText}
             /* --- D-ORDER PROGRESS TRACKER (D單進度表) --- */
             <DOrderProgress
               dOrders={dOrders}
-              quotations={quotations}
+              quotations={accessibleQuotations}
               accountsList={accountsList}
               currentUser={currentUser}
               onSaveDOrder={handleSaveDOrder}
@@ -21641,6 +21691,9 @@ ${stagesText}${voText}
                                       {hasPermission(acc, 'page_d_orders') && (
                                         <span className="px-1.5 py-0.5 bg-amber-50 text-amber-700 border border-amber-200 rounded">D單進度</span>
                                       )}
+                                      {hasPermission(acc, 'feat_view_all_quotes_and_engineering') && (
+                                        <span className="px-1.5 py-0.5 bg-sky-50 text-sky-700 border border-sky-200 rounded">全體工程/報價</span>
+                                      )}
                                       {hasPermission(acc, 'feat_database_admin') && (
                                         <span className="px-1.5 py-0.5 bg-rose-50 text-rose-700 border border-rose-200 rounded">🔓 資料庫</span>
                                       )}
@@ -24300,7 +24353,7 @@ ${stagesText}${voText}
         <AOrderAuditExportModal
           isOpen={isAOrderAuditExportOpen}
           onClose={() => setIsAOrderAuditExportOpen(false)}
-          quotations={quotations}
+          quotations={accessibleQuotations}
           dOrders={dOrders}
           accountsList={accountsList}
           engineeringTeams={engineeringTeams}

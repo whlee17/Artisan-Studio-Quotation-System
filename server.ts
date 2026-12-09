@@ -101,11 +101,7 @@ function startBackupScheduler() {
   }, 30 * 60 * 1000);
 }
 
-// Start schedulers on non-serverless boot
-if (!process.env.VERCEL) {
-  startBackupScheduler();
-  startPushScheduler();
-}
+// Background schedulers are started after the HTTP server binds port 3000 (see startServer)
 
 
 const __filename = fileURLToPath(import.meta.url);
@@ -765,6 +761,11 @@ loadDB();
 
     app.listen(PORT, "0.0.0.0", () => {
       console.log(`Express full-stack server running on http://0.0.0.0:${PORT}`);
+      // Defer background Firestore backup/push schedulers so port 3000 is ready immediately
+      setTimeout(() => {
+        startBackupScheduler();
+        startPushScheduler();
+      }, 8000);
     });
   }
 
